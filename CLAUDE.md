@@ -5,8 +5,10 @@ Keep this file updated.
 ## Project state
 
 **Phase 1 (read-only) is merged to `main`** (PR #16, PR #18). The 2026-10-27 real-LAN pass
-(PR #31, docs) filed #27–#30; all four are fixed on the current branch.
-**Phase 2 is in progress.** Done: the §3.5 table completed, `generator.py` + the §5.2
+(PR #31, docs) filed #27–#30; all four were fixed in PR #32 and are closed.
+**Phase 2's code is merged to `main`** (PR #34), but its Definition of Done is not complete:
+the hardware pass (#21) has not run. The working branch was restarted from `main` after that
+merge; #39 and the #24 test sit on it, unmerged. Done: the §3.5 table completed, `generator.py` + the §5.2
 roundtrip suite, all of §5.1 (`GET/PUT /api/slots/{id}`, `POST /api/url/build|parse|test`,
 `GET/PUT /api/settings`), the §5.3 write adapters with verify-after-write, per-device locking
 and the audit log, §5.5 simulated writes, and the §5.4 slot editor. What is left for §5.6: the
@@ -123,10 +125,12 @@ Phase 1 Definition-of-Done checkboxes are issues #1–#8 (label `definition-of-d
 bugs #11/#12/#13 and added result comments to #2/#3/#5/#6/#7/#10; #1/#8/#9 are closed as
 verified. Full write-up in `docs/PHASE1-REALLAN.md`.
 
-Phase 2 Definition-of-Done checkboxes are #19–#25 (`definition-of-done`, `phase-2`), plus the
-spec gaps #26 and #33. The 2026-10-28 round of use filed #35 (second scan button), #36 (edit a
-slot from the drawer), #37 (saved action drew no line) and #38 (Gen1 edit/delete ignored);
-#35–#37 are closed, #38 waits on hardware. #39 is the one open decision from that round.
+Phase 2 Definition-of-Done checkboxes are #19–#25 (`definition-of-done`, `phase-2`, milestone
+*Phase 2 — guided action editing*), plus the spec gaps #26 and #33. #19/#20/#22/#23/#25 are
+closed with the covering test named in each; #24 is covered by tests and needs one press of
+Test on hardware; #21 is the hardware pass. The 2026-10-28 round filed #35–#38 and #39; #35–#37
+are closed, #38 and #39 are fixed and wait on hardware. The prompt for that pass is a comment
+on #21.
 
 ## Manual work handed over
 
@@ -164,15 +168,12 @@ slot from the drawer), #37 (saved action drew no line) and #38 (Gen1 edit/delete
       enter credentials, change the password and re-scan (credentials must be rejected and the
       form must reappear), then remove the password. Needs the device chosen and an explicit
       go-ahead, because setting a password is a write to the device.
-- [ ] **File-or-fix from the 2026-10-27 pass:** #27 (protected device gets a second record),
-      #28 (Gen1 id from hostname, not MAC), #29 (`scan_runs` left unfinished on restart),
-      #30 (external edges to one webhook all read `/webhook`, label decision).
+- [x] **File-or-fix from the 2026-10-27 pass:** #27–#30 fixed in PR #32, closed 2026-12-18.
 - [x] **Fix the dead action on device `192.168.33.32`** ("Kitchen entrance switch"): now
       `/white/3` on the RGBW2 and resolves `ok`. Verified 2026-10-27.
-- [ ] **Confirm the Gen1 write fix (#38) on real hardware** — on a Gen1 device: add a URL,
-      change it, then delete it, each time checking the device's own web UI. The bug was that
-      the firmware answered 200 and ignored `urls%5B%5D`, so only enable/disable worked; the
-      fix sends the brackets literally and is covered by tests, but only hardware proves it.
-      Part of the #21 hardware pass.
+- [ ] **Phase 2 hardware pass (#21, with #38, #39, #24)** — the prompt for the on-prem agent
+      is a comment on #21. It writes to real devices, so name one Gen1 and one Gen2/3 test
+      device. It runs from the working branch, because #39 is not on `main` yet. Phase 2 is
+      done when #21 passes.
 - [x] **Decide on #39** — done 2026-12-18: option 2, an untouched row is re-sent byte for byte.
       SPEC §5.1 amended.
