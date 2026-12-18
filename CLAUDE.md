@@ -174,6 +174,7 @@ on #21.
 - [ ] **Phase 2 hardware pass (#21, with #38, #39, #24)** — the prompt for the on-prem agent
       is a comment on #21. It writes to real devices, so name one Gen1 and one Gen2/3 test
       device. It runs from the working branch, because #39 is not on `main` yet. Phase 2 is
-      done when #21 passes.
+      done when #21 passes. The PR for the branch (#39, the #24 test, and the pass's write-up)
+      is opened after the pass, by your decision of 2026-12-18 — not before.
 - [x] **Decide on #39** — done 2026-12-18: option 2, an untouched row is re-sent byte for byte.
       SPEC §5.1 amended.
