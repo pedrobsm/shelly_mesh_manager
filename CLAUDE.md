@@ -6,13 +6,14 @@ Keep this file updated.
 
 **Phase 1 (read-only) is merged to `main`** (PR #16, PR #18). The 2026-10-27 real-LAN pass
 (PR #31, docs) filed #27–#30; all four were fixed in PR #32 and are closed.
-**Phase 2's code is merged to `main`** (PR #34), but its Definition of Done is not complete:
-the hardware pass (#21) has not run. The working branch was restarted from `main` after that
-merge; #39 and the #24 test sit on it, unmerged. Done: the §3.5 table completed, `generator.py` + the §5.2
+**Phase 2's code is merged to `main`** (PR #34). The hardware pass ran on 2026-12-18 and passed
+(#21, #38, #39, #24; write-up in `docs/PHASE2-HARDWARE.md`); it found two small defects, #41 and
+#42, which are open. The working branch was restarted from `main` after PR #34; #39, the #24 test
+and the pass's write-up sit on it and go to `main` in the PR opened after the pass. Done: the §3.5 table completed, `generator.py` + the §5.2
 roundtrip suite, all of §5.1 (`GET/PUT /api/slots/{id}`, `POST /api/url/build|parse|test`,
 `GET/PUT /api/settings`), the §5.3 write adapters with verify-after-write, per-device locking
-and the audit log, §5.5 simulated writes, and the §5.4 slot editor. What is left for §5.6: the
-hardware pass (#21). The 2026-10-28 round added the two scan buttons, slot editing from the
+and the audit log, §5.5 simulated writes, and the §5.4 slot editor. §5.6 is complete except for
+fixing #41 and #42. The 2026-10-28 round added the two scan buttons, slot editing from the
 device drawer, and fixed the Gen1 action write (#35–#38).
 
 ### Layout
@@ -128,7 +129,8 @@ verified. Full write-up in `docs/PHASE1-REALLAN.md`.
 Phase 2 Definition-of-Done checkboxes are #19–#25 (`definition-of-done`, `phase-2`, milestone
 *Phase 2 — guided action editing*), plus the spec gaps #26 and #33. #19/#20/#22/#23/#25 are
 closed with the covering test named in each; #24 is covered by tests and needs one press of
-Test on hardware; #21 is the hardware pass. The 2026-10-28 round filed #35–#38 and #39; #35–#37
+Test on hardware; #21 is the hardware pass. (All four were verified on hardware and closed on
+2026-12-18; #41 and #42 are the follow-up defects.) The 2026-10-28 round filed #35–#38 and #39; #35–#37
 are closed, #38 and #39 are fixed and wait on hardware. The prompt for that pass is a comment
 on #21.
 
@@ -171,10 +173,18 @@ on #21.
 - [x] **File-or-fix from the 2026-10-27 pass:** #27–#30 fixed in PR #32, closed 2026-12-18.
 - [x] **Fix the dead action on device `192.168.33.32`** ("Kitchen entrance switch"): now
       `/white/3` on the RGBW2 and resolves `ok`. Verified 2026-10-27.
-- [ ] **Phase 2 hardware pass (#21, with #38, #39, #24)** — the prompt for the on-prem agent
-      is a comment on #21. It writes to real devices, so name one Gen1 and one Gen2/3 test
-      device. It runs from the working branch, because #39 is not on `main` yet. Phase 2 is
-      done when #21 passes. The PR for the branch (#39, the #24 test, and the pass's write-up)
-      is opened after the pass, by your decision of 2026-12-18 — not before.
+- [x] **Phase 2 hardware pass (#21, with #38, #39, #24)** — done 2026-12-18 on one Gen1
+      (`192.168.33.41`) and one Gen2 (`192.168.33.31`) device; both restored byte for byte.
+      Results, evidence and what was not covered in `docs/PHASE2-HARDWARE.md`. #21, #38, #39
+      and #24 are closed as passing.
+- [ ] **Fix #42** — deleting a Gen2/3 webhook answers 404 although the device did delete it, and
+      the event's empty `newhook` slot is missing until the next scan (so nothing can be added
+      to that event before a re-scan). The editor hides the 404 behind its `not_found` branch.
+- [ ] **Fix #41** — Test on an unreachable host shows `HTTP null · 3014 ms`: `str()` of an httpx
+      timeout is empty, so `error` is `""` and the editor takes the HTTP branch.
+- [ ] **Not covered by the hardware pass:** opening the editor from a *port on the canvas* (only
+      the drawer path was driven), a UI-driven *change* of an existing URL, a Gen3 write
+      (`192.168.33.175` is a Gen3 relay on the LAN; none was named), and the credentials
+      follow-up (#4, above).
 - [x] **Decide on #39** — done 2026-12-18: option 2, an untouched row is re-sent byte for byte.
       SPEC §5.1 amended.
