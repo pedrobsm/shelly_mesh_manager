@@ -271,6 +271,9 @@ async def apply_slot_update(
 
     The id changes when a Gen2/3 webhook is created for a slot that had none:
     the device names the hook, and the slot moves from `:newhook:` to `:hook:`.
+    It changes back when the last URL is removed and the webhook is deleted: the
+    event's empty `:newhook:` slot is returned, so the caller always gets a slot
+    that exists (#42).
     """
     slot = await db.fetchone(
         """
@@ -316,9 +319,9 @@ async def apply_slot_update(
         if settings.demo_mode:
             # §5.5: writes mutate the fixture database only.
             created = await _demo_hook_id(db, slot) if is_new_hook else None
-            await _store_locally(db, slot, wanted, delete_hook, created)
+            stored_id = await _store_locally(db, slot, wanted, delete_hook, created)
             await record_attempt(db, device["id"], action, payload, "simulated")
-            return created or slot["id"]
+            return stored_id
 
         if not slot["online"]:
             await record_attempt(db, device["id"], action, payload, "failed:device_offline")
@@ -351,9 +354,9 @@ async def apply_slot_update(
                 },
             )
 
-        await _store_locally(db, slot, written, delete_hook, created)
+        stored_id = await _store_locally(db, slot, written, delete_hook, created)
         await record_attempt(db, device["id"], action, payload, "verified")
-        return created or slot["id"]
+        return stored_id
 
 
 async def _demo_hook_id(db: Database, slot: Any) -> str:
@@ -365,13 +368,64 @@ async def _demo_hook_id(db: Database, slot: Any) -> str:
     return f"{slot['device_id']}:hook:{(max(used) + 1) if used else 0}"
 
 
+async def _replace_hook_slot(db: Database, slot: Any) -> str:
+    """Drop a deleted webhook's slot and put the event's empty slot back (#42).
+
+    A Gen2/3 device lists only the webhooks that exist, so inventory synthesizes
+    an empty `:newhook:` slot per supported event with none (#33). Deleting the
+    last webhook has to leave that slot behind, otherwise the event has no port
+    until the next scan and the save can only answer 404. Returns the id of the
+    slot that now stands for the event: the empty one, or a sibling webhook for
+    the same event and component if the device has more than one. An event the UI
+    cannot name gets no empty slot (inventory would not make one either), so the
+    deleted id comes back and the caller's lookup still misses.
+    """
+    key = str(slot["native_key"] or "")
+    empty_id = gen2.synthetic_slot_id(slot["device_id"], key, slot["source_idx"])
+    async with db.transaction() as conn:
+        await conn.execute("DELETE FROM action_slots WHERE id = ?", (slot["id"],))
+        cursor = await conn.execute(
+            """
+            SELECT id FROM action_slots
+            WHERE device_id = ? AND source_idx = ? AND lower(native_key) = lower(?)
+            ORDER BY id LIMIT 1
+            """,
+            (slot["device_id"], slot["source_idx"], key),
+        )
+        sibling = await cursor.fetchone()
+        if sibling is not None:
+            return str(sibling[0])
+        if key.lower() not in gen2.GEN2_EVENTS:
+            return str(slot["id"])
+        await conn.execute(
+            """
+            INSERT INTO action_slots (id, device_id, source_kind, source_idx, event, native_key,
+                                      enabled, name)
+            VALUES (?, ?, ?, ?, ?, ?, 0, NULL)
+            """,
+            (
+                empty_id,
+                slot["device_id"],
+                slot["source_kind"],
+                slot["source_idx"],
+                slot["event"],
+                key,
+            ),
+        )
+    return empty_id
+
+
 async def _store_locally(
     db: Database, slot: Any, state: SlotState, deleted: bool, new_slot_id: str | None = None
-) -> None:
-    """Mirror the device's new state, then rebuild the edges it feeds."""
+) -> str:
+    """Mirror the device's new state, rebuild the edges it feeds, and return the slot's id.
+
+    The id differs from `slot["id"]` when a webhook was created (the device named
+    it) or deleted (the event's empty slot takes its place).
+    """
     slot_id = slot["id"]
     if deleted:
-        await db.execute("DELETE FROM action_slots WHERE id = ?", (slot_id,))
+        slot_id = await _replace_hook_slot(db, slot)
     else:
         await db.execute("DELETE FROM action_urls WHERE slot_id = ?", (slot_id,))
         if new_slot_id and new_slot_id != slot_id:
@@ -391,6 +445,7 @@ async def _store_locally(
             ],
         )
     await rebuild_edges(db)
+    return slot_id
 
 
 async def test_url(settings: Settings, url: str) -> UrlTestResult:
@@ -416,5 +471,13 @@ async def test_url(settings: Settings, url: str) -> UrlTestResult:
         )
     except Exception as exc:
         return UrlTestResult(
-            elapsed_ms=int((time.monotonic() - started) * 1000), error=str(exc)
+            elapsed_ms=int((time.monotonic() - started) * 1000),
+            error=_failure_reason(exc, settings.http_timeout_s),
         )
+
+
+def _failure_reason(exc: Exception, timeout_s: float) -> str:
+    """Never empty: `str()` of an httpx timeout is '', which read as no failure (#41)."""
+    if isinstance(exc, httpx.TimeoutException):
+        return f"no answer within {timeout_s:g} s"
+    return str(exc) or type(exc).__name__

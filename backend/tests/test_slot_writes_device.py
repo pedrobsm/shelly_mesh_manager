@@ -38,11 +38,15 @@ class FakeDevice:
             0: {"id": 0, "cid": 0, "enable": True, "event": "switch.off", "urls": ["http://x/"]}
         }
         self.next_hook_id = 7
+        self.raises: dict[str, Exception] = {}  # path -> the error a dead host would raise
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         path = request.url.path
         query = dict(parse_qsl(request.url.query.decode()))
+
+        if path in self.raises:
+            raise self.raises[path]
 
         if path == "/settings/actions":
             # A device that only understands a literal `urls[]`, as Gen1 does.
@@ -234,9 +238,14 @@ def test_gen2_delete_removes_the_hook_from_the_device(client, device, tmp_path):
     response = client.put(
         f"/api/slots/{GEN2_SLOT}", json={"enabled": False, "urls": [], "confirm_delete": True}
     )
-    assert response.status_code == 404  # the slot no longer exists anywhere
+    # The hook is gone from the device and the save says so: the event's empty
+    # slot comes back as the final state, not a 404 for the deleted one (#42).
+    assert response.status_code == 200
+    assert response.json()["id"] == "shellyplus1-hall:newhook:switch.off:0"
+    assert response.json()["urls"] == []
     assert 0 not in device.hooks
     assert audit(tmp_path) == [("webhook_delete", "verified")]
+    assert client.get(f"/api/slots/{GEN2_SLOT}").status_code == 404
 
 
 # --- DoD #25: offline devices and the audit trail -----------------------------
@@ -355,3 +364,22 @@ def test_url_test_reports_the_real_status(client, device):
     assert missing["status_code"] == 404
     assert missing["simulated"] is False
     assert [r.url.path for r in device.requests][-2:] == ["/settings/actions", "/no/such/path"]
+
+
+@pytest.mark.parametrize(
+    ("raised", "expected"),
+    [
+        # `str()` of an httpx timeout is '' — it used to arrive as an empty error, which
+        # the editor rendered as "HTTP null · 3014 ms" (#41).
+        (httpx.ConnectTimeout(""), "no answer within 3 s"),
+        (httpx.ReadTimeout(""), "no answer within 3 s"),
+        (httpx.ConnectError(""), "ConnectError"),
+        (httpx.ConnectError("All connection attempts failed"), "All connection attempts failed"),
+    ],
+)
+def test_url_test_always_says_why_a_host_did_not_answer(client, device, raised, expected):
+    device.raises["/never"] = raised
+    result = client.post("/api/url/test", json={"url": f"http://{GEN1_IP}/never"}).json()
+    assert result["status_code"] is None
+    assert result["error"] == expected  # never empty
+    assert result["simulated"] is False

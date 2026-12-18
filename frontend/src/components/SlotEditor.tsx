@@ -316,8 +316,8 @@ export default function SlotEditor({
                   <span className="muted small">
                     {tests[row.key].elapsed_ms === -1
                       ? 'testing…'
-                      : tests[row.key].error
-                        ? `failed: ${tests[row.key].error}`
+                      : tests[row.key].error || tests[row.key].status_code == null
+                        ? `failed: ${tests[row.key].error || 'no response'}`
                         : `HTTP ${tests[row.key].status_code} · ${tests[row.key].elapsed_ms} ms${
                             tests[row.key].simulated ? ' · simulated' : ''
                           }`}

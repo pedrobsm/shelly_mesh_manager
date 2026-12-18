@@ -8,12 +8,11 @@ Keep this file updated.
 (PR #31, docs) filed #27–#30; all four were fixed in PR #32 and are closed.
 **Phase 2's code is merged to `main`** (PR #34). The hardware pass ran on 2026-12-18 and passed
 (#21, #38, #39, #24; write-up in `docs/PHASE2-HARDWARE.md`); it found two small defects, #41 and
-#42, which are open. The working branch was restarted from `main` after PR #34; #39, the #24 test
+#42, fixed on the same branch and re-verified on the devices (they close when its PR merges). The working branch was restarted from `main` after PR #34; #39, the #24 test
 and the pass's write-up sit on it and go to `main` in the PR opened after the pass. Done: the §3.5 table completed, `generator.py` + the §5.2
 roundtrip suite, all of §5.1 (`GET/PUT /api/slots/{id}`, `POST /api/url/build|parse|test`,
 `GET/PUT /api/settings`), the §5.3 write adapters with verify-after-write, per-device locking
-and the audit log, §5.5 simulated writes, and the §5.4 slot editor. §5.6 is complete except for
-fixing #41 and #42. The 2026-10-28 round added the two scan buttons, slot editing from the
+and the audit log, §5.5 simulated writes, and the §5.4 slot editor. §5.6 is complete. The 2026-10-28 round added the two scan buttons, slot editing from the
 device drawer, and fixed the Gen1 action write (#35–#38).
 
 ### Layout
@@ -58,6 +57,14 @@ Dockerfile · docker-compose.yml · Makefile · README.md
 - An untouched row keeps its exact bytes (#39): `slots._stored_by_meaning()` rebuilds each stored
   Shelly URL through the generator, and a `built` spec that rebuilds to the same URL is sent as
   the stored one. Only an edited row is re-emitted in the target's native syntax.
+- Deleting a Gen2/3 webhook leaves the event's empty `:newhook:` slot behind
+  (`slots._replace_hook_slot()`, #42), and the PUT returns it with `200`. Inventory only
+  synthesizes those slots, so without this the event had no port until the next scan. A sibling
+  webhook for the same event and component is returned instead if there is one; an event the UI
+  cannot name gets no empty slot, as in inventory.
+- `UrlTestResult.error` is never empty when there is no status (`slots._failure_reason()`, #41):
+  `str()` of an httpx timeout is `''`. The editor takes its failure branch on a missing status
+  code, not on the truthiness of `error`.
 - `SlotDetail.revision` is a hash of the stored slot; the editor sends it back as
   `expect_revision` so a re-scan in the meantime is caught rather than overwritten.
 - A `raw_external` URL aimed at an inventoried device is refused — unless it is already stored
@@ -177,11 +184,9 @@ on #21.
       (`192.168.33.41`) and one Gen2 (`192.168.33.31`) device; both restored byte for byte.
       Results, evidence and what was not covered in `docs/PHASE2-HARDWARE.md`. #21, #38, #39
       and #24 are closed as passing.
-- [ ] **Fix #42** — deleting a Gen2/3 webhook answers 404 although the device did delete it, and
-      the event's empty `newhook` slot is missing until the next scan (so nothing can be added
-      to that event before a re-scan). The editor hides the 404 behind its `not_found` branch.
-- [ ] **Fix #41** — Test on an unreachable host shows `HTTP null · 3014 ms`: `str()` of an httpx
-      timeout is empty, so `error` is `""` and the editor takes the HTTP branch.
+- [x] **Fix #42 and #41** — done 2026-12-18 on the working branch, re-verified on `.31` and `.41`
+      (details in `docs/PHASE2-HARDWARE.md`, "Follow-up"). Both issues stay open until PR #40
+      merges, which closes them.
 - [ ] **Not covered by the hardware pass:** opening the editor from a *port on the canvas* (only
       the drawer path was driven), a UI-driven *change* of an existing URL, a Gen3 write
       (`192.168.33.175` is a Gen3 relay on the LAN; none was named), and the credentials

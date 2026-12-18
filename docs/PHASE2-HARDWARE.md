@@ -69,10 +69,43 @@ after the remove.
 
 ## New bugs
 
-| Issue | What |
-|---|---|
-| #41 | `POST /api/url/test` to an unreachable host returns `error: ""` (`str()` of an httpx timeout is empty), so the editor prints `HTTP null · 3014 ms`. |
-| #42 | Deleting a Gen2/3 webhook: the PUT answers 404 although the device did delete it, and the event's empty slot is missing until the next scan, so nothing can be added to that event again before a re-scan. |
+| Issue | What | Status |
+|---|---|---|
+| #41 | `POST /api/url/test` to an unreachable host returns `error: ""` (`str()` of an httpx timeout is empty), so the editor prints `HTTP null · 3014 ms`. | fixed, re-verified (see below) |
+| #42 | Deleting a Gen2/3 webhook: the PUT answers 404 although the device did delete it, and the event's empty slot is missing until the next scan, so nothing can be added to that event again before a re-scan. | fixed, re-verified (see below) |
+
+## Follow-up: #41 and #42 fixed and re-verified (2026-12-18)
+
+Both defects were fixed on the same branch and checked again on the same two devices.
+
+**#42.** `slots._replace_hook_slot()` deletes the webhook's slot and, in the same transaction, puts
+the event's empty `…:newhook:{event}:{cid}` slot back (the one inventory synthesizes). It returns a
+sibling webhook's id instead if the device has more than one for that event and component, and puts
+nothing back for an event the UI cannot name, since inventory would not either. `apply_slot_update()`
+now returns that id, so the confirmed delete answers `200` with the empty slot.
+
+| Check on `.31` | Before | After |
+|---|---|---|
+| Confirmed delete, by API | `404` | `200`, `id = …:newhook:switch.off:1`, no URLs, disabled |
+| Delete, in the editor | `409` → confirm → `404`, panel closes | `409` → confirm → `200`, panel stays open on the empty slot |
+| The event right after the delete, no re-scan | no slot | `…:newhook:switch.off:1` present, deleted hook slot absent |
+| Add a URL to that event again, no re-scan | impossible | `200`, new webhook, slot id `…:hook:2` |
+
+**#41.** `test_url()` now builds its error from `_failure_reason()`: `no answer within 3 s` for an
+httpx timeout (the limit is `HTTP_TIMEOUT_S`), otherwise the message, otherwise the exception
+class name. The editor also takes its failure branch whenever there is no status code, so an empty
+message can no longer fall through to the HTTP branch.
+
+| Check | Before | After |
+|---|---|---|
+| Test on `http://192.168.33.250:9/x` (nothing listening), in the editor, nothing saved | `HTTP null · 3014 ms` | `failed: no answer within 3 s` |
+
+**Tests.** Backend `322 passed, 16 skipped` (was 313): the demo and device-level delete tests now
+assert `200` and the empty slot, plus a regression for adding the event again, four tests of the
+slot-replacement helper (last webhook, sibling, other component, unnamed event) and four of the
+failure reason. Against the previous `slots.py` the six tests that cover the two bugs fail. The
+frontend typechecks. Both devices were restored again: `.41`'s 15 slots and `.31`'s webhooks equal
+the pre-test backups.
 
 ## Not covered
 
