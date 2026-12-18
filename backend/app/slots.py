@@ -26,7 +26,7 @@ from .discovery import auth_for, load_credentials, now_iso
 from .generator import UnsupportedCommand, build_url
 from .graph import load_device_refs, rebuild_edges
 from .models import BuiltUrlSpec, HaWebhookSpec, RawExternalSpec, SlotUpdate, UrlTestResult
-from .resolver import resolve
+from .resolver import CMD_OTHER, resolve
 
 log = logging.getLogger(__name__)
 
@@ -82,41 +82,75 @@ async def ha_base_url(db: Database) -> str | None:
     return row["value"] if row is not None else None
 
 
+async def _build(
+    db: Database, device_id: str, channel_id: str, command: str, params: dict[str, Any]
+) -> str:
+    """Generate the URL for one Shelly target, in the target's native syntax."""
+    device = await db.fetchone("SELECT ip, gen FROM devices WHERE id = ?", (device_id,))
+    if device is None:
+        raise SlotWriteError(404, "not_found", f"no device {device_id}")
+    channel = await db.fetchone(
+        "SELECT kind, idx FROM channels WHERE id = ? AND device_id = ?", (channel_id, device_id)
+    )
+    if channel is None:
+        raise SlotWriteError(404, "not_found", f"no channel {channel_id} on that device")
+    try:
+        built = build_url(
+            device["ip"], device["gen"], channel["kind"], channel["idx"], command, params
+        )
+    except UnsupportedCommand as exc:
+        raise SlotWriteError(422, "unsupported_command", str(exc)) from exc
+    return built.url
+
+
+async def _stored_by_meaning(db: Database, refs: Any, stored: list[str]) -> dict[str, str]:
+    """Map what each stored Shelly URL would be rebuilt as back to its exact bytes.
+
+    The editor sends an untouched row as the `built` spec it parsed, so without
+    this a save made for another reason re-emits every row in the target's native
+    syntax — a legacy `/relay/0?turn=on` aimed at a Gen2 device would come back
+    as `/rpc/Switch.Set?id=0&on=true` although nobody edited it (#39). Rebuilding
+    both sides through the generator compares meaning rather than spelling.
+    """
+    rebuilt: dict[str, str] = {}
+    for raw in stored:
+        parsed = resolve(raw, refs)
+        if (
+            parsed.target_type != "device"
+            or parsed.target_device_id is None
+            or parsed.target_channel_id is None
+            or parsed.command == CMD_OTHER
+        ):
+            continue
+        try:
+            url = await _build(
+                db, parsed.target_device_id, parsed.target_channel_id, parsed.command, parsed.params
+            )
+        except SlotWriteError:
+            continue
+        rebuilt.setdefault(url, raw)
+    return rebuilt
+
+
 async def resolve_specs(
     db: Database, specs: list[Any], already_stored: list[str] | None = None
 ) -> list[str]:
-    """Turn the editor's URL specs into concrete URLs, refusing what §5.1 forbids."""
+    """Turn the editor's URL specs into concrete URLs, refusing what §5.1 forbids.
+
+    A built spec that means the same as a URL already on the slot keeps that
+    URL byte for byte; only an edited row is re-emitted (#39).
+    """
     refs = await load_device_refs(db)
     stored = set(already_stored or ())
+    unchanged = await _stored_by_meaning(db, refs, list(already_stored or ()))
     urls: list[str] = []
 
     for spec in specs:
         if isinstance(spec, BuiltUrlSpec):
-            device = await db.fetchone(
-                "SELECT ip, gen FROM devices WHERE id = ?", (spec.target_device_id,)
+            url = await _build(
+                db, spec.target_device_id, spec.channel_id, spec.command, spec.params
             )
-            if device is None:
-                raise SlotWriteError(404, "not_found", f"no device {spec.target_device_id}")
-            channel = await db.fetchone(
-                "SELECT kind, idx FROM channels WHERE id = ? AND device_id = ?",
-                (spec.channel_id, spec.target_device_id),
-            )
-            if channel is None:
-                raise SlotWriteError(
-                    404, "not_found", f"no channel {spec.channel_id} on that device"
-                )
-            try:
-                built = build_url(
-                    device["ip"],
-                    device["gen"],
-                    channel["kind"],
-                    channel["idx"],
-                    spec.command,
-                    spec.params,
-                )
-            except UnsupportedCommand as exc:
-                raise SlotWriteError(422, "unsupported_command", str(exc)) from exc
-            urls.append(built.url)
+            urls.append(unchanged.get(url, url))
 
         elif isinstance(spec, HaWebhookSpec):
             base = await ha_base_url(db)

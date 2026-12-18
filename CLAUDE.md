@@ -52,6 +52,9 @@ Dockerfile · docker-compose.yml · Makefile · README.md
   inventoried device), takes the per-device lock, writes through the adapter, re-reads the
   device and compares field by field, then mirrors the result locally and rebuilds the edges.
   A write is never reported as a success on the strength of a 200 alone.
+- An untouched row keeps its exact bytes (#39): `slots._stored_by_meaning()` rebuilds each stored
+  Shelly URL through the generator, and a `built` spec that rebuilds to the same URL is sent as
+  the stored one. Only an edited row is re-emitted in the target's native syntax.
 - `SlotDetail.revision` is a hash of the stored slot; the editor sends it back as
   `expect_revision` so a re-scan in the meantime is caught rather than overwritten.
 - A `raw_external` URL aimed at an inventoried device is refused — unless it is already stored
@@ -171,7 +174,5 @@ slot from the drawer), #37 (saved action drew no line) and #38 (Gen1 edit/delete
       the firmware answered 200 and ignored `urls%5B%5D`, so only enable/disable worked; the
       fix sends the brackets literally and is covered by tests, but only hardware proves it.
       Part of the #21 hardware pass.
-- [ ] **Decide on #39** — saving a slot re-emits every parsed row through `generator.py`, so a
-      legacy URL aimed at a Gen2 device (`/relay/0?turn=on`) is rewritten to its native form
-      (`/rpc/Switch.Set?id=0&on=true`) even when the user only toggled `enabled`. Harmless but
-      surprising, and visible in the device's own UI. Three options in the issue.
+- [x] **Decide on #39** — done 2026-12-18: option 2, an untouched row is re-sent byte for byte.
+      SPEC §5.1 amended.

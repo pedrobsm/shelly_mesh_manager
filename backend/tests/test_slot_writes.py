@@ -236,6 +236,53 @@ def test_a_url_already_on_the_slot_may_be_kept_verbatim(client):
     assert refused.json()["error"] == "raw_url_targets_a_device"
 
 
+# --- #39: an untouched row keeps its exact bytes -------------------------------
+
+
+def as_spec(url: dict) -> dict:
+    """What the editor sends back for a row it did not touch."""
+    parsed = url["parsed"]
+    return {
+        "kind": "built",
+        "target_device_id": parsed["target_device_id"],
+        "channel_id": parsed["channel_id"],
+        "command": parsed["command"],
+        "params": parsed["params"],
+    }
+
+
+def test_an_untouched_legacy_url_is_kept_byte_for_byte(client):
+    """A Gen1-style URL aimed at a Gen2 device must survive an unrelated save."""
+    stored = client.get(f"/api/slots/{ACTIVE_SLOT}").json()
+    assert [url["raw_url"] for url in stored["urls"]] == ["http://192.168.1.11/relay/0?turn=on"]
+
+    response = client.put(
+        f"/api/slots/{ACTIVE_SLOT}",
+        json={
+            "enabled": False,
+            "urls": [as_spec(url) for url in stored["urls"]],
+            "expect_revision": stored["revision"],
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["enabled"] is False
+    assert [url["raw_url"] for url in response.json()["urls"]] == [
+        "http://192.168.1.11/relay/0?turn=on"
+    ]
+
+
+def test_an_edited_row_is_rebuilt_in_the_native_syntax(client):
+    stored = client.get(f"/api/slots/{ACTIVE_SLOT}").json()
+    response = client.put(
+        f"/api/slots/{ACTIVE_SLOT}",
+        json={"enabled": True, "urls": [built("off")], "expect_revision": stored["revision"]},
+    )
+    assert response.status_code == 200, response.text
+    assert [url["raw_url"] for url in response.json()["urls"]] == [
+        "http://192.168.1.11/rpc/Switch.Set?id=0&on=false"
+    ]
+
+
 # --- #33: the first action on a Gen2/3 device ---------------------------------
 
 NEW_HOOK = "shellyplus1-hall:newhook:input.toggle_on:0"

@@ -339,3 +339,19 @@ def test_an_event_the_device_does_not_support_is_refused(client, device):
     )
     assert response.status_code == 502
     assert "does not support" in response.json()["detail"]
+
+
+# --- DoD #24: the Test button reports what the device answered -----------------
+
+
+def test_url_test_reports_the_real_status(client, device):
+    """Outside demo mode the status is the device's own, not a fixed 200."""
+    ok = client.post("/api/url/test", json={"url": f"http://{GEN1_IP}/settings/actions"}).json()
+    assert ok["status_code"] == 200
+    assert ok["simulated"] is False
+    assert ok["error"] is None
+
+    missing = client.post("/api/url/test", json={"url": f"http://{GEN1_IP}/no/such/path"}).json()
+    assert missing["status_code"] == 404
+    assert missing["simulated"] is False
+    assert [r.url.path for r in device.requests][-2:] == ["/settings/actions", "/no/such/path"]
