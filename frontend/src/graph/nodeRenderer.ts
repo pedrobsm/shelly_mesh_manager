@@ -118,7 +118,9 @@ function headerSvg(node: GraphNode, width: number, options: RenderOptions): stri
       `<text x="26" y="22" font-size="13" font-weight="600" fill="${online ? '#0f172a' : '#64748b'}">${escapeXml(truncate(node.label, nameWidth))}</text>`,
     );
     parts.push(...badges);
-    const subtitle = [node.model, node.ip, online ? null : 'offline'].filter(Boolean).join(' · ');
+    // The line is truncated to the card, so 'offline' takes the model's place
+    // rather than the end, where it was cut off.
+    const subtitle = [online ? node.model : 'offline', node.ip].filter(Boolean).join(' · ');
     parts.push(
       `<text x="16" y="38" font-size="10.5" fill="#64748b">${escapeXml(truncate(subtitle, Math.floor((width - 30) / 5.6)))}</text>`,
     );
