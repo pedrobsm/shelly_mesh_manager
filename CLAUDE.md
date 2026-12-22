@@ -9,7 +9,8 @@ Keep this file updated.
 **Phase 2 is merged to `main`** (PR #34, PR #40), hardware pass included (`docs/PHASE2-HARDWARE.md`).
 Branch `claude/phase1-closeout` (2026-12-22) closes what was left of both phases: the fast scan (#6),
 known addresses in every full scan (#44), Gen2/3 RGB and RGBW commands (#26), *Edit* on an existing
-URL (#43), and the credentials and Gen3 write checks. The only open check is the physical unplug (#5).
+URL (#43), and the credentials and Gen3 write checks. The physical unplug (#5) passed too,
+so no Phase 1 or 2 check is left open.
 **Phase 3 is not started:** SPEC §8 is a draft waiting for the user's approval; write no Phase 3 code
 and file no Phase 3 issues before that.
 
@@ -189,7 +190,8 @@ on #21.
       merges, which closes them.
 - [x] **Left over from the hardware pass** (canvas port, changing a URL, a Gen3 write) — passed
       2026-12-22 on `.143`.
-- [ ] **Physical unplug (#5)** — needs the user to unplug `.31` for about a minute while a watcher runs.
+- [x] **Physical unplug (#5)** — passed 2026-12-22 on `.31`: offline while unplugged, online again after,
+      its 3 edges unchanged throughout. Details in `docs/PHASE1-REALLAN.md`.
 - [ ] **Approve or change the Phase 3 plan** (SPEC §8): the settings list in §8.1 above all.
 - [x] **Decide on #39** — done 2026-12-18: option 2, an untouched row is re-sent byte for byte.
       SPEC §5.1 amended.

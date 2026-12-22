@@ -300,6 +300,18 @@ password reached the real database. Every step passed on both:
 On `.143` the lock icon, the form and its error message were also checked in the browser. Both
 devices ended without a password and with their settings unchanged.
 
-### Physical unplug (#5) — still open
-`.31` was unplugged by hand, but no scan ran meanwhile (`SCAN_INTERVAL_MIN=0`), so nothing was
-recorded. To be repeated with a script that scans when the device disappears and again when it returns.
+### Physical unplug (#5) — passed
+`.31` ("Entrance switch", Plus 2PM) was unplugged by hand while a script watched it, ran a full scan
+when it disappeared and another when it returned. It has 2 inbound edges and 1 outbound edge.
+
+| Time (UTC) | Event | `.31` | Its 3 edges |
+|---|---|---|---|
+| 17:32:35 | baseline | online | - |
+| 18:13:16 | stopped answering | | |
+| 18:13:32 | scan 17 finished | offline | unchanged |
+| 19:21:26 | answering again | | |
+| 19:21:42 | scan 18 finished | online | unchanged |
+
+While it was unplugged, the browser showed the card greyed out with a grey dot and all three edges
+still drawn; `192.168.33.25`, an address no device has, stayed a red dangling node. The word
+"offline" was cut off on the card by the model name, so an offline card now shows it in the model's place.
