@@ -107,12 +107,24 @@ failure reason. Against the previous `slots.py` the six tests that cover the two
 frontend typechecks. Both devices were restored again: `.41`'s 15 slots and `.31`'s webhooks equal
 the pre-test backups.
 
-## Not covered
+## 2026-12-22: the checks this pass had not covered
 
-- Opening the editor from a **port on the canvas**. The drawer path was used; the port is a small target in a dense graph.
-- A Gen3 write. No Gen3 device was named (`192.168.33.175` is a Gen3 relay on the LAN).
-- A UI-driven *change* of an existing URL, and the UI Test button. They were exercised through the API only.
-- The credentials follow-up (#4) is a separate item and was not part of this pass.
+Driven in a browser against the Gen3 `192.168.33.143` (`S3SW-002P16EU`), which had no webhooks before
+and has none after. Each write was confirmed by reading `Webhook.List` from the device.
+
+| Check | Result |
+|---|---|
+| Create a webhook from the drawer | `200`, on the device |
+| Open the editor by clicking the **port on the canvas** | opens that slot |
+| **Edit** an external URL into a Shelly command | form pre-filled; device holds `/rpc/Switch.Set?id=1&on=false` |
+| Edit it again, `off` → `toggle` | form pre-filled; device holds `/rpc/Switch.Toggle?id=1` |
+| Edit a Gen1-style URL (`/relay/1?turn=off&timer=30`) and change nothing | `toggle after` shows 30; URL kept byte for byte |
+| Then change 30 to 40 | device holds `/rpc/Switch.Set?id=1&on=false&toggle_after=40` |
+| Remove the last URL, twice | `409` → confirm → `200`, webhook gone |
+
+The editor had no way to edit an existing URL, contrary to SPEC §4. Filed as #43 and fixed before
+this run. One limit: colour values in a URL (`red`, `green`, `blue`, `rgb`) are not in the §3.5
+table, so changing such a URL in the form drops them. The preview shows the URL that will be written.
 
 ## Issue handling
 

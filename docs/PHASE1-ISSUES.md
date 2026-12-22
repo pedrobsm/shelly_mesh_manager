@@ -38,3 +38,6 @@ Comments with the real-LAN results were added to #2, #3, #5, #6, #7 and #10.
 Closed as verified: #1, #8, #9. Still open: #2 (Gen3 + range-scan timing),
 #3 (pending #13), #4 (no auth device), #5 (optional physical unplug), #6
 (40-device timing), #7 (fix tracked in #12), #10 (label decision).
+
+**2026-12-22:** #2, #3 and #6 pass (details in `PHASE1-REALLAN.md`); #44 filed and fixed. Only the
+physical unplug of #5 is left.

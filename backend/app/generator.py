@@ -35,10 +35,14 @@ class UnsupportedCommand(ValueError):
 # Channel kinds, grouped by the component they map to.
 RELAY_KINDS = ("relay",)
 COVER_KINDS = ("roller", "cover")
-LIGHT_KINDS = ("light", "white", "rgbw")
+LIGHT_KINDS = ("light", "white", "rgbw", "rgb")
 
 # Gen1 path head per light-ish channel kind.
 GEN1_LIGHT_PATHS = {"light": "light", "white": "white", "rgbw": "color"}
+
+# Gen2/3 component per light-ish channel kind. There is no `White` component: an
+# RGBW device in its white profile reports `light:N`.
+GEN2_LIGHT_COMPONENTS = {"light": "Light", "rgbw": "RGBW", "rgb": "RGB"}
 
 # command -> the parameters it accepts, per generation. Native names: Gen1 and
 # Gen2 spell the same idea differently (`timer` vs `toggle_after`, a dimmer
@@ -122,11 +126,10 @@ def supported_commands(gen: int, kind: str) -> dict[str, tuple[str, ...]]:
     """
     group = _group(kind)
     table = _GEN1_PARAMS if gen < 2 else _GEN2_PARAMS
-    if gen >= 2 and group == "light" and kind != "light":
-        # Gen2/3 RGBW and white components have no §3.5 row yet.
-        return {}
+    if group == "light" and kind not in (GEN1_LIGHT_PATHS if gen < 2 else GEN2_LIGHT_COMPONENTS):
+        return {}  # this generation has no such component
 
-    level = _LEVEL_BY_KIND.get(kind, "brightness")
+    level = _LEVEL_BY_KIND.get(kind, "brightness") if gen < 2 else "brightness"
     dropped = {"brightness", "gain"} - {level}
     return {
         command: tuple(name for name in params if name not in dropped)
@@ -206,18 +209,19 @@ def build_path(
                 method = {CMD_OPEN: "Open", CMD_CLOSE: "Close", CMD_STOP: "Stop"}[command]
                 path = _query(f"/rpc/Cover.{method}", [("id", idx), *ordered])
         else:
+            component = GEN2_LIGHT_COMPONENTS[kind]
             if command in {CMD_DIM_UP, CMD_DIM_DOWN}:
                 method = "DimUp" if command == CMD_DIM_UP else "DimDown"
-                path = _query(f"/rpc/Light.{method}", [("id", idx), *ordered])
+                path = _query(f"/rpc/{component}.{method}", [("id", idx), *ordered])
             elif command == CMD_DIM_STOP:
-                path = _query("/rpc/Light.DimStop", [("id", idx)])
+                path = _query(f"/rpc/{component}.DimStop", [("id", idx)])
             elif command == CMD_TOGGLE:
-                path = _query("/rpc/Light.Toggle", [("id", idx)])
+                path = _query(f"/rpc/{component}.Toggle", [("id", idx)])
             elif command == CMD_SET:
-                path = _query("/rpc/Light.Set", [("id", idx), *ordered])
+                path = _query(f"/rpc/{component}.Set", [("id", idx), *ordered])
             else:
                 pairs = [("id", idx), ("on", "true" if command == CMD_ON else "false"), *ordered]
-                path = _query("/rpc/Light.Set", pairs)
+                path = _query(f"/rpc/{component}.Set", pairs)
 
     return BuiltUrl(
         url=path, command=command, channel_kind=kind, channel_idx=idx, params=dict(values)

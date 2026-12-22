@@ -461,6 +461,23 @@ def scan_method(settings: Settings, scope: str = "full") -> str:
     return "range" if settings.scan_subnet else "mdns"
 
 
+async def discover(settings: Settings, known: Iterable[str] = ()) -> list[str]:
+    """Candidate addresses: what mDNS announces plus what answers the sweep.
+
+    The two run side by side, so a range scan costs no more than the browse. An
+    address mDNS announced is a candidate whether or not the sweep reached it.
+
+    The sweep covers SCAN_SUBNET and every address already in the inventory: on
+    a real LAN a browse misses a live device now and then, and without a subnet
+    that alone would mark it offline (#44).
+    """
+    addresses = mdns.merge_candidates(range_scan.expand(settings.scan_subnet), known)
+    announced, answering = await asyncio.gather(
+        mdns.browse(), range_scan.sweep(addresses, settings.http_timeout_s)
+    )
+    return mdns.merge_candidates(announced, answering)
+
+
 async def known_addresses(db: Database) -> list[str]:
     """The addresses of devices already in the inventory, placeholders aside."""
     rows = await db.fetchall(
@@ -507,11 +524,16 @@ async def run_scan(
                 if not candidates:
                     errors.append("no devices are known yet — run a full scan first")
             else:
-                candidates = mdns.merge_candidates(
-                    await mdns.browse(), range_scan.expand(settings.scan_subnet)
-                )
+                candidates = await discover(settings, await known_addresses(db))
                 if not candidates:
-                    errors.append("no candidates found (mDNS returned nothing, SCAN_SUBNET empty)")
+                    errors.append(
+                        "no candidates found (mDNS returned nothing, "
+                        + (
+                            f"nothing in {settings.scan_subnet} answered)"
+                            if settings.scan_subnet
+                            else "SCAN_SUBNET empty)"
+                        )
+                    )
 
             if not candidates and scope == "known":
                 # Nothing was probed, so nothing may be concluded about anyone.

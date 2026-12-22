@@ -29,6 +29,10 @@ GEN2_EVENTS: dict[str, tuple[str, str]] = {
     "cover.stopped": ("cover", "roller_stop"),
     "light.on": ("light", "out_on"),
     "light.off": ("light", "out_off"),
+    "rgbw.on": ("rgbw", "out_on"),
+    "rgbw.off": ("rgbw", "out_off"),
+    "rgb.on": ("rgb", "out_on"),
+    "rgb.off": ("rgb", "out_off"),
     "temperature.measurement": ("sensor", "report"),
     "humidity.measurement": ("sensor", "report"),
 }
@@ -39,7 +43,7 @@ COMPONENT_KINDS = {
     "cover": "cover",
     "light": "light",
     "rgbw": "rgbw",
-    "rgb": "rgbw",
+    "rgb": "rgb",
     "white": "white",
 }
 

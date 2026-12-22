@@ -138,7 +138,7 @@ body {
   background: #fff;
 }
 .wizard { border: 1px solid var(--border); border-radius: 9px; padding: 10px; background: #f8fafc; }
-.tag-new { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+.tag-new, .tag-changed { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
 .tag-ok { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
 .form-row input { flex: 1 1 110px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 12.5px; }
 

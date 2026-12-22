@@ -6,14 +6,12 @@ Keep this file updated.
 
 **Phase 1 (read-only) is merged to `main`** (PR #16, PR #18). The 2026-10-27 real-LAN pass
 (PR #31, docs) filed #27–#30; all four were fixed in PR #32 and are closed.
-**Phase 2's code is merged to `main`** (PR #34). The hardware pass ran on 2026-12-18 and passed
-(#21, #38, #39, #24; write-up in `docs/PHASE2-HARDWARE.md`); it found two small defects, #41 and
-#42, fixed on the same branch and re-verified on the devices (they close when its PR merges). The working branch was restarted from `main` after PR #34; #39, the #24 test
-and the pass's write-up sit on it and go to `main` in the PR opened after the pass. Done: the §3.5 table completed, `generator.py` + the §5.2
-roundtrip suite, all of §5.1 (`GET/PUT /api/slots/{id}`, `POST /api/url/build|parse|test`,
-`GET/PUT /api/settings`), the §5.3 write adapters with verify-after-write, per-device locking
-and the audit log, §5.5 simulated writes, and the §5.4 slot editor. §5.6 is complete. The 2026-10-28 round added the two scan buttons, slot editing from the
-device drawer, and fixed the Gen1 action write (#35–#38).
+**Phase 2 is merged to `main`** (PR #34, PR #40), hardware pass included (`docs/PHASE2-HARDWARE.md`).
+Branch `claude/phase1-closeout` (2026-12-22) closes what was left of both phases: the fast scan (#6),
+known addresses in every full scan (#44), Gen2/3 RGB and RGBW commands (#26), *Edit* on an existing
+URL (#43), and the credentials and Gen3 write checks. The only open check is the physical unplug (#5).
+**Phase 3 is not started:** SPEC §8 is a draft waiting for the user's approval; write no Phase 3 code
+and file no Phase 3 issues before that.
 
 ### Layout
 ```
@@ -22,7 +20,7 @@ backend/app/   main.py config.py db.py models.py resolver.py generator.py graph.
                discovery/ (__init__.py = scan orchestration, mdns.py, range_scan.py)
                adapters/  (base.py, gen1.py, gen2.py)
 backend/tests/ test_resolver.py (§3.5 table), test_demo_graph.py (§3.8 fixtures),
-               test_roundtrip.py (§5.2 backbone), test_snapshots.py, test_auth.py, test_api.py
+               test_roundtrip.py (§5.2 backbone), test_discovery.py, test_snapshots.py, test_auth.py, test_api.py
 frontend/src/  api.ts, graph/ (GraphView.tsx nodeRenderer.ts styles.ts),
                components/ (DeviceDrawer.tsx EdgePopover.tsx Toolbar.tsx)
 Dockerfile · docker-compose.yml · Makefile · README.md
@@ -79,6 +77,14 @@ Dockerfile · docker-compose.yml · Makefile · README.md
   must reach the firmware literally. A normal query builder percent-encodes the parameter *name*
   to `urls%5B%5D`, which the firmware answers 200 to while applying only `enabled` — so a slot
   could be switched on and off but never edited or cleared (#38).
+- A full scan's candidates come from `discovery.discover()`: the mDNS browse and
+  `range_scan.sweep()` side by side. The sweep is a bare TCP connect, 256 at a time, over
+  `SCAN_SUBNET` *and* every known address (#44: a browse now and then misses a live device). Keep
+  its timeout at `HTTP_TIMEOUT_S`: Wi-Fi devices may need a retransmitted ARP or SYN.
+- Gen2/3 `rgb` and `rgbw` are different channel kinds because they are different components
+  (`RGB.*`, `RGBW.*`). There is no `White` component: a white profile reports `light:N` (#26).
+- *Edit* in the slot editor asks `/api/url/build` for the target's own parameter names, so a
+  Gen1-style `timer` on a Gen2/3 target fills the `toggle_after` field (#43).
 - `POST /api/scan?scope=known` re-reads only the inventoried IPs (`discovery.known_addresses()`)
   and never marks anything offline when the inventory is empty; it refuses with a message instead
   (#35). Both scopes go through `ScanManager`, so the 409 still holds.
@@ -107,7 +113,7 @@ Dockerfile · docker-compose.yml · Makefile · README.md
   ghost (#13).
 - `POST /api/devices/{id}/rescan` (#17) re-reads one device through `rescan_device()` and
   rebuilds the edges; it is refused with 409 while a full scan runs. It is one endpoint beyond
-  what SPEC §3.6 calls the complete Phase 1 surface — see the handover below.
+  the original Phase 1 surface, added to SPEC §3.6 on 2026-12-22.
 - Device ids are MAC-derived and stable; IPs are not. Upserts key on the id. `gen1_device_id()`
   in `adapters/base.py` is the only place a Gen1 id is formed — the full-inventory path and the
   partial path used for a device that refuses inventory must agree, or the same device is stored
@@ -161,22 +167,16 @@ on #21.
       @ 83c1a5b: 0 new rows on every device, no `config changed` log lines.
 - [x] **Settle the §3.5 dimmer gap.** Done: dimmer rows, plus the two more the generator
       needed (Gen1 `go=to_pos`, Gen2 `Light.Toggle`). SPEC §1.3/§2/§3.5/§4 amended.
-- [ ] **Gen2/3 RGBW and white components have no §3.5 row**, so `supported_commands()` returns
-      nothing for them and the builder refuses those targets. Needs `RGBW.Set`/`RGB.Set` rows
-      before a Gen3 RGBW device can be a target. No such device on the tested LAN.
-- [ ] **Decide whether `POST /api/devices/{id}/rescan` (#17) joins SPEC §3.6**, which calls its
-      endpoint list the complete Phase 1 surface. The endpoint is read-only towards devices.
+- [x] **Gen2/3 RGBW commands (#26)** — done 2026-12-22 from Shelly's documentation; not verified on
+      hardware, as no such device is on the LAN.
+- [x] **`POST /api/devices/{id}/rescan` (#17)** is in SPEC §3.6 since 2026-12-22.
 - [x] **DoD #4** — validated 2026-10-27 on Gen1 and Gen3: lock, credential entry, and removing
       the password then re-scanning all work. The one defect found (rejected credentials hid the
       form) is fixed.
-- [ ] **Gen3 discovery (#2)** — a Gen3 relay (`S3SW-001P16EU`, 192.168.33.175) was found and
-      inventoried 2026-10-27. Gen3 RGBW and cover are still not on the LAN.
-- [ ] **40-device scan timing (#6)** — no 40-device LAN available. The /24 scan takes 56 s and
-      is dominated by dead addresses (see #2).
-- [ ] **Credentials follow-up (#4)** — re-run on a chosen test device: set a password, re-scan,
-      enter credentials, change the password and re-scan (credentials must be rejected and the
-      form must reappear), then remove the password. Needs the device chosen and an explicit
-      go-ahead, because setting a password is a write to the device.
+- [x] **Gen3 discovery (#2)** — Gen3 relays found by mDNS and by range scan. `192.168.33.175` no longer
+      exists; the Gen3 on the LAN is now `192.168.33.143` (`S3SW-002P16EU`). Gen3 RGBW and cover: no device.
+- [x] **40-device scan timing (#6)** — 11.9 s with 40 simulated devices; the real /24 went from 56 s to 11 s.
+- [x] **Credentials follow-up (#4)** — passed 2026-12-22 on `.41` (Gen1) and `.143` (Gen3).
 - [x] **File-or-fix from the 2026-10-27 pass:** #27–#30 fixed in PR #32, closed 2026-12-18.
 - [x] **Fix the dead action on device `192.168.33.32`** ("Kitchen entrance switch"): now
       `/white/3` on the RGBW2 and resolves `ok`. Verified 2026-10-27.
@@ -187,9 +187,9 @@ on #21.
 - [x] **Fix #42 and #41** — done 2026-12-18 on the working branch, re-verified on `.31` and `.41`
       (details in `docs/PHASE2-HARDWARE.md`, "Follow-up"). Both issues stay open until PR #40
       merges, which closes them.
-- [ ] **Not covered by the hardware pass:** opening the editor from a *port on the canvas* (only
-      the drawer path was driven), a UI-driven *change* of an existing URL, a Gen3 write
-      (`192.168.33.175` is a Gen3 relay on the LAN; none was named), and the credentials
-      follow-up (#4, above).
+- [x] **Left over from the hardware pass** (canvas port, changing a URL, a Gen3 write) — passed
+      2026-12-22 on `.143`.
+- [ ] **Physical unplug (#5)** — needs the user to unplug `.31` for about a minute while a watcher runs.
+- [ ] **Approve or change the Phase 3 plan** (SPEC §8): the settings list in §8.1 above all.
 - [x] **Decide on #39** — done 2026-12-18: option 2, an untouched row is re-sent byte for byte.
       SPEC §5.1 amended.

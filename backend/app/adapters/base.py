@@ -165,7 +165,7 @@ class AuthRequired(DeviceError):
 class InventoryChannel:
     """An input port of the graph (SPEC §1.2)."""
 
-    kind: str  # relay|roller|cover|light|white|rgbw
+    kind: str  # relay|roller|cover|light|white|rgbw|rgb
     idx: int
     name: str | None = None
 
@@ -249,6 +249,7 @@ _KIND_LABELS = {
     "light": "Light",
     "white": "White",
     "rgbw": "RGBW",
+    "rgb": "RGB",
     "input": "SW",
     "sensor": "Sensor",
 }

@@ -254,3 +254,52 @@ For every channel of every online device, build → parse → compare channel, c
 
 ### Container
 Running `main` @ `83c1a5b`. The stale record for the protected device (#27) is still in the DB; it has not been removed. Nothing was deleted.
+
+## 2026-12-22 — closing the open Phase 1 items
+
+Branch `claude/phase1-closeout`. 18 devices online: 14 Gen1, 3 Gen2, and one new Gen3, a
+`S3SW-002P16EU` (2PM) at `192.168.33.143`. The earlier Gen3 at `.175` no longer exists; its record
+stays in the inventory as offline.
+
+### Scan time (#6)
+A full scan took 56 s because every unused address held one of the 16 inventory slots for the whole
+timeout, after a 10 s mDNS browse. Unused addresses are now filtered by a TCP connect to port 80,
+256 at a time with the same timeout, alongside the browse.
+
+| Network | Before | After |
+|---|---|---|
+| Real LAN, /24, 18 devices | 56 s | **11.3 s, 11.1 s** (18/18 both times) |
+| 40 simulated devices in a /24 with unused addresses | 53.4 s | **11.9 s** (all found) |
+
+The simulation is an isolated Docker network; each fake device answers every request after 100 ms.
+There is no 40-device LAN to measure.
+
+### mDNS only (#2, #44)
+Three runs with `SCAN_SUBNET` empty found 17 of 18 devices each, in 11 s, missing `.52`, `.39` and
+`.52`. All 18 announce themselves; a single browse just does not always hear every one. As a full
+scan marks missing devices offline, it now also checks every address already in the inventory.
+Gen1, Gen2 and Gen3 were all found by both methods. Not covered, for want of a device: Gen3 RGBW and cover.
+
+### Action URLs (#3)
+Read live from each device and compared with the graph: 33 URLs, 33 stored identically, 0 unparsed.
+The 3 dangling edges are real: `.22` still calls `192.168.33.25`, which does not exist.
+
+### Credentials follow-up (#4)
+Run on `.41` (Gen1, Basic) and `.143` (Gen3, digest) through a throwaway instance, so no test
+password reached the real database. Every step passed on both:
+
+| Step | Result |
+|---|---|
+| Password set on the device, re-scan | online, locked, "authentication required"; still one record, slots kept |
+| Wrong password entered | `502` "stored credentials rejected" |
+| Right password entered | `200`, full inventory |
+| Password changed on the device, re-scan | "stored credentials rejected", form offered again |
+| New password entered | `200` |
+| Password removed, re-scan | readable, lock gone |
+
+On `.143` the lock icon, the form and its error message were also checked in the browser. Both
+devices ended without a password and with their settings unchanged.
+
+### Physical unplug (#5) — still open
+`.31` was unplugged by hand, but no scan ran meanwhile (`SCAN_INTERVAL_MIN=0`), so nothing was
+recorded. To be repeated with a script that scans when the device disappears and again when it returns.
