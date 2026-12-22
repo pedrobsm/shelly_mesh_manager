@@ -325,6 +325,7 @@ UrlSpec = {kind:'built', target_device_id, channel_id, command, params}   // ser
                                                                            // server REJECTS raw URLs whose host is an inventoried device
 ```
 The server, not the client, generates every Shelly-target URL — the strict-builder rule (§4) is enforced at the API layer, not just in the UI.
+A `built` spec that means the same as a URL already stored on that slot (both rebuild to the same URL) keeps the stored URL byte for byte; only a row that was actually changed is re-emitted in the native syntax. Otherwise an unrelated save — toggling `enabled` — would rewrite a legacy `/relay/0?turn=on` aimed at a Gen2 device into `/rpc/Switch.Set?id=0&on=true`, visibly, in the device's own UI.
 
 ### 5.2 URL generator
 Exact inverse of the resolver table (§3.5), emitting the **target's native syntax** (Gen1 path style for Gen1 targets, `/rpc/...` for Gen2/3), percent-encoded. **Required test: generator→resolver roundtrip.** For every command × channel-kind × generation combination, generating a URL and re-parsing it must return the identical (channel, command, params). This single test suite is the correctness backbone of Phase 2 — build it first.

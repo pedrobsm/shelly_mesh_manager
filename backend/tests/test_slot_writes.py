@@ -193,8 +193,33 @@ def test_emptying_a_gen2_slot_asks_for_confirmation(client):
     confirmed = client.put(
         f"/api/slots/{hook}", json={"enabled": False, "urls": [], "confirm_delete": True}
     )
-    assert confirmed.status_code == 404  # the slot is gone from the device and from us
+    # The webhook is gone, and the save says so: the event's empty slot takes its
+    # place and is what comes back (#42), not a 404 for the slot that was deleted.
+    assert confirmed.status_code == 200
+    body = confirmed.json()
+    assert body["id"] == "shellyplus1-hall:newhook:switch.off:0"
+    assert body["urls"] == [] and body["enabled"] is False
     assert client.get(f"/api/slots/{hook}").status_code == 404
+
+    hall = client.get("/api/devices/shellyplus1-hall").json()
+    assert body["id"] in {slot["id"] for slot in hall["slots"]}
+    assert hook not in {slot["id"] for slot in hall["slots"]}
+    assert not [e for e in client.get("/api/graph").json()["edges"] if e["sourcePort"] == hook]
+
+
+def test_a_deleted_webhook_can_be_added_again_without_a_rescan(client):
+    """The consequence of #42: the event had no port until the next scan."""
+    hook = "shellyplus1-hall:hook:0"
+    emptied = client.put(
+        f"/api/slots/{hook}", json={"enabled": False, "urls": [], "confirm_delete": True}
+    ).json()
+
+    again = client.put(
+        f"/api/slots/{emptied['id']}", json={"enabled": True, "urls": [built("toggle")]}
+    )
+    assert again.status_code == 200
+    assert again.json()["id"].startswith("shellyplus1-hall:hook:")
+    assert again.json()["urls"][0]["raw_url"] == "http://192.168.1.11/rpc/Switch.Toggle?id=0"
 
 
 # --- DoD #24: the Test button --------------------------------------------------
@@ -234,6 +259,53 @@ def test_a_url_already_on_the_slot_may_be_kept_verbatim(client):
     )
     assert refused.status_code == 422
     assert refused.json()["error"] == "raw_url_targets_a_device"
+
+
+# --- #39: an untouched row keeps its exact bytes -------------------------------
+
+
+def as_spec(url: dict) -> dict:
+    """What the editor sends back for a row it did not touch."""
+    parsed = url["parsed"]
+    return {
+        "kind": "built",
+        "target_device_id": parsed["target_device_id"],
+        "channel_id": parsed["channel_id"],
+        "command": parsed["command"],
+        "params": parsed["params"],
+    }
+
+
+def test_an_untouched_legacy_url_is_kept_byte_for_byte(client):
+    """A Gen1-style URL aimed at a Gen2 device must survive an unrelated save."""
+    stored = client.get(f"/api/slots/{ACTIVE_SLOT}").json()
+    assert [url["raw_url"] for url in stored["urls"]] == ["http://192.168.1.11/relay/0?turn=on"]
+
+    response = client.put(
+        f"/api/slots/{ACTIVE_SLOT}",
+        json={
+            "enabled": False,
+            "urls": [as_spec(url) for url in stored["urls"]],
+            "expect_revision": stored["revision"],
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["enabled"] is False
+    assert [url["raw_url"] for url in response.json()["urls"]] == [
+        "http://192.168.1.11/relay/0?turn=on"
+    ]
+
+
+def test_an_edited_row_is_rebuilt_in_the_native_syntax(client):
+    stored = client.get(f"/api/slots/{ACTIVE_SLOT}").json()
+    response = client.put(
+        f"/api/slots/{ACTIVE_SLOT}",
+        json={"enabled": True, "urls": [built("off")], "expect_revision": stored["revision"]},
+    )
+    assert response.status_code == 200, response.text
+    assert [url["raw_url"] for url in response.json()["urls"]] == [
+        "http://192.168.1.11/rpc/Switch.Set?id=0&on=false"
+    ]
 
 
 # --- #33: the first action on a Gen2/3 device ---------------------------------
