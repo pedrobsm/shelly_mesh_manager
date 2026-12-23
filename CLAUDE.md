@@ -7,7 +7,7 @@ Keep this file updated.
 **Phase 1 (read-only) is merged to `main`** (PR #16, PR #18). The 2026-10-27 real-LAN pass
 (PR #31, docs) filed #27–#30; all four were fixed in PR #32 and are closed.
 **Phase 2 is merged to `main`** (PR #34, PR #40), hardware pass included (`docs/PHASE2-HARDWARE.md`).
-Branch `claude/phase1-closeout` (2026-12-22) closes what was left of both phases: the fast scan (#6),
+PR #45, merged 2026-12-23, closed what was left of both phases: the fast scan (#6),
 known addresses in every full scan (#44), Gen2/3 RGB and RGBW commands (#26), *Edit* on an existing
 URL (#43), and the credentials and Gen3 write checks. The physical unplug (#5) passed too,
 so no Phase 1 or 2 check is left open.
@@ -53,6 +53,10 @@ Dockerfile · docker-compose.yml · Makefile · README.md
   inventoried device), takes the per-device lock, writes through the adapter, re-reads the
   device and compares field by field, then mirrors the result locally and rebuilds the edges.
   A write is never reported as a success on the strength of a 200 alone.
+- Gen1 firmware never keeps an empty slot enabled, so `apply_slot_update()` writes and expects
+  `enabled=false` when a Gen1 slot has no URLs (#46). On a real `verify_mismatch` the state read back
+  is stored and the edges rebuilt before the error is raised; the error carries `slot_id`, and the
+  editor reloads that slot while keeping the error on screen.
 - An untouched row keeps its exact bytes (#39): `slots._stored_by_meaning()` rebuilds each stored
   Shelly URL through the generator, and a `built` spec that rebuilds to the same URL is sent as
   the stored one. Only an edited row is re-emitted in the target's native syntax.
@@ -193,5 +197,6 @@ on #21.
 - [x] **Physical unplug (#5)** — passed 2026-12-22 on `.31`: offline while unplugged, online again after,
       its 3 edges unchanged throughout. Details in `docs/PHASE1-REALLAN.md`.
 - [ ] **Approve or change the Phase 3 plan** (SPEC §8): the settings list in §8.1 above all.
+- [x] **Fix #46** (user report, 2026-12-23) — reproduced and verified in the browser on `.41`.
 - [x] **Decide on #39** — done 2026-12-18: option 2, an untouched row is re-sent byte for byte.
       SPEC §5.1 amended.

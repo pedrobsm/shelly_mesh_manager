@@ -129,3 +129,18 @@ table, so changing such a URL in the form drops them. The preview shows the URL 
 ## Issue handling
 
 Comments with these results were added to #21, #38, #39 and #24, which are closed as passing.
+
+## 2026-12-23 — removing the last URL of a Gen1 slot (#46)
+The mismatch noted above as "PASS, by accident" was a defect: the firmware switches an empty slot off,
+and the app reported that successful write as failed. The user hit it on `.22`. Checked on `.41`
+(`longpush_url`, index 1) through the browser, same clicks on both versions:
+
+| | Before the fix | After |
+|---|---|---|
+| Device after the first save | `enabled: false`, no URLs | same |
+| Answer | 502 `verify_mismatch` | 200 |
+| Editor | error, "Slot enabled" still ticked | no error, unticked |
+| Edge in the graph | still drawn | gone |
+
+The editor's handling of a real mismatch was checked with a simulated 502 answer; the backend part is
+covered by tests. `.41` ended identical to its state before the check.
