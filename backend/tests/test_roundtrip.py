@@ -15,11 +15,12 @@ import itertools
 
 import pytest
 
+from app.adapters import gen2
 from app.generator import BuiltUrl, UnsupportedCommand, build_url, supported_commands
 from app.resolver import DeviceRef, resolve
 
 GENERATIONS = (1, 2, 3)
-KINDS = ("relay", "roller", "cover", "light", "white", "rgbw")
+KINDS = ("relay", "roller", "cover", "light", "white", "rgbw", "rgb")
 HOST = "192.168.1.50"
 
 # A value for each parameter the generator may emit, chosen to survive a
@@ -132,3 +133,33 @@ def test_urls_are_percent_encoded():
     built = build_url("192.168.1.50:8080", 1, "light", 0, "set", {"brightness": 100})
     assert " " not in built.url
     assert built.url == "http://192.168.1.50:8080/light/0?brightness=100"
+
+
+@pytest.mark.parametrize("kind,component", [("rgbw", "RGBW"), ("rgb", "RGB")])
+def test_gen2_colour_channels_use_their_own_component(kind, component):
+    """RGB and RGBW are different components; one's method does not reach the other (#26)."""
+    built = build_url(HOST, 3, kind, 0, "on", {"brightness": 80, "timer": 30})
+    assert built.url == f"http://{HOST}/rpc/{component}.Set?id=0&on=true&brightness=80&toggle_after=30"
+    assert build_url(HOST, 2, kind, 0, "dim_stop").url == f"http://{HOST}/rpc/{component}.DimStop?id=0"
+    with pytest.raises(UnsupportedCommand):
+        build_url(HOST, 3, kind, 0, "on", {"gain": 50})  # the Gen1 spelling of a level
+
+    other = "rgb" if kind == "rgbw" else "rgbw"
+    assert resolve(built.url, device_with(other, 0, 3)).status == "dangling"
+
+
+@pytest.mark.parametrize("kind", ["rgbw", "rgb"])
+def test_a_gen1_colour_url_reaches_a_gen2_colour_channel(kind):
+    parsed = resolve(f"http://{HOST}/color/0?turn=toggle&timer=5", device_with(kind, 0, 2))
+    assert (parsed.status, parsed.command, parsed.params) == ("ok", "toggle", {"timer": 5})
+
+
+def test_kinds_a_generation_does_not_have_offer_nothing():
+    assert supported_commands(1, "rgb") == {}
+    assert supported_commands(3, "white") == {}
+
+
+def test_a_gen3_rgb_device_is_inventoried_with_its_channel_and_events():
+    config = {"rgb:0": {"id": 0, "name": "Strip"}, "input:0": {"id": 0}}
+    assert [(c.kind, c.idx, c.name) for c in gen2.channels_from_config(config)] == [("rgb", 0, "Strip")]
+    assert gen2.GEN2_EVENTS["rgb.on"] == ("rgb", "out_on")

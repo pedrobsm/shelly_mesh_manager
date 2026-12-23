@@ -66,8 +66,9 @@ environment:
   SCAN_SUBNET: "192.168.1.0/24"
 ```
 
-Every address in that CIDR is probed with `GET /shelly` (16 concurrent requests,
-`HTTP_TIMEOUT_S` each), which is how the app finds devices without mDNS.
+Every address in that CIDR is tried on port 80, 256 at a time, for up to
+`HTTP_TIMEOUT_S`; the ones that answer are then read, 16 at a time. This runs
+alongside the 10 s mDNS browse, so a /24 takes about 11 s in all.
 
 ## Data & security
 
@@ -114,6 +115,7 @@ do not expose the port to an untrusted network.
 - **Editing an action from the drawer** — the action rows in a device's drawer are
   clickable: each one opens the slot editor for that slot, so adding, changing or
   removing a URL does not depend on hitting the small port marker on the node.
+  *Edit* on a URL reopens the form with its current values filled in.
 
 The view toggles are remembered per browser in `localStorage`; the server keeps
 only the node positions.

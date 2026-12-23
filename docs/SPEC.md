@@ -63,7 +63,7 @@ CREATE TABLE devices (
 CREATE TABLE channels (                    -- input ports of the graph
   id         TEXT PRIMARY KEY,             -- '{device_id}:relay:0'
   device_id  TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
-  kind       TEXT NOT NULL,                -- 'relay'|'roller'|'cover'|'light'|'white'|'rgbw'
+  kind       TEXT NOT NULL,                -- 'relay'|'roller'|'cover'|'light'|'white'|'rgbw'|'rgb'
   idx        INTEGER NOT NULL,
   name       TEXT,
   UNIQUE(device_id, kind, idx)
@@ -207,7 +207,7 @@ Dockerfile · docker-compose.yml · Makefile · README.md
 ```
 
 ### 3.4 Discovery algorithm (exact)
-1. mDNS browse `_http._tcp.local.` and `_shelly._tcp.local.` for 10 s; candidate = any host whose service name contains `shelly` (case-insensitive) **plus** every IP in `SCAN_SUBNET` if set.
+1. mDNS browse `_http._tcp.local.` and `_shelly._tcp.local.` for 10 s; candidate = any host whose service name contains `shelly` (case-insensitive) **plus** every IP in `SCAN_SUBNET` (if set), and every address already in the inventory, that accepts a TCP connection on port 80 within `HTTP_TIMEOUT_S`. The sweep runs alongside the browse with its own semaphore (256), so unused addresses never occupy an inventory slot.
 2. For each candidate, concurrently (semaphore = 16): `GET http://{ip}/shelly` (unauthenticated on all generations).
    - Response with `"gen": 2|3` → Gen2/3 path. Response with `"type"`/`"mac"` and no `gen` → Gen1 path. Non-JSON / timeout → not a Shelly, drop.
 3. **Gen1 inventory:** `GET /settings` (device name, mode, relays/rollers, channel names) and `GET /settings/actions` (`{"actions": {"btn_on_url": [{"index":0, "urls":[...], "enabled":true}], ...}}`). Map every `*_url` key × index to an `action_slot`; map key→normalized event via a static table in `gen1.py` (e.g. `btn_on_url→btn_on`, `out_off_url→out_off`, `roller_open_url→roller_open`, `longpush_url→longpush`).
@@ -238,6 +238,7 @@ For each `action_urls.raw_url`:
 | `/rpc/Light.DimUp\|DimDown?id={i}` | light i | dim_up/dim_down | `fade_rate` |
 | `/rpc/Light.DimStop?id={i}` | light i | dim_stop | |
 | `/rpc/Light.Toggle?id={i}` | light i | toggle | |
+| `/rpc/RGBW.{Set\|Toggle\|DimUp\|DimDown\|DimStop}?id={i}` · same for `/rpc/RGB.…` | rgbw i · rgb i | as `Light.…` | as `Light.…` |
 
 4. Device target + matched pattern + channel exists → `ok` (or `disabled` if the slot is disabled). Channel doesn't exist → `dangling`. Device target, pattern not matched → `unparsed` (keep the edge, label `?`). Case-insensitive matching; tolerate trailing slashes and extra query params.
 
@@ -251,6 +252,7 @@ GET  /api/scan/{id}                   → {status: running|done|error, found, er
 GET  /api/devices                     → Device[] (with channels + slots + urls nested)
 GET  /api/devices/{id}                → full detail incl. raw_info
 POST /api/devices/{id}/credentials    → {ok} ; body {username, password}; triggers re-probe
+POST /api/devices/{id}/rescan         → {ok, online, error} ; re-reads one device, read-only (409 during a scan)
 GET  /api/graph                       → Graph (contract in §2)
 PUT  /api/layout                      → {ok} ; body {node_id, x, y}[]
 ```
@@ -338,7 +340,7 @@ Exact inverse of the resolver table (§3.5), emitting the **target's native synt
 
 ### 5.4 Frontend
 - Clicking an output port — or an action row in the device drawer — opens the slot editor drawer: enable/disable toggle, URL list where each row shows the parsed summary ("→ Hall · Relay 0 · on · 30s") or the raw URL if external/unparsed.
-- "Add URL" launches the wizard steps from §4 (target type → device → channel → command → params). **Test** button per row fires `POST /api/url/test` and shows the HTTP result inline. Unparsed rows show "Rebuild with wizard".
+- "Add URL" launches the wizard steps from §4 (target type → device → channel → command → params). **Test** button per row fires `POST /api/url/test` and shows the HTTP result inline. **Edit** reopens the same form pre-filled from the parsed URL and replaces the row in place (§4). Unparsed rows show "Rebuild with wizard".
 - Optimistic-lock guard: the drawer stores the slot state it loaded; if a re-scan changed the device config meanwhile, save is blocked with "device changed — reload".
 - On successful save the graph updates from the API response alone (no full re-scan). A save that
   leaves the slot disabled says so, because the new edges are then hidden unless "show inactive
@@ -376,8 +378,52 @@ Purpose: a damaged device is swapped for a new unit and the mesh is restored wit
 
 ## 7. Later phases (updated scope)
 - **Phase 2:** action editing = the guided builder (§4), built per the detailed plan in §5.
-- **Phase 3:** bulk base configuration with per-generation adapters, dry-run diff, apply report.
+- **Phase 3:** bulk base configuration with per-generation adapters, dry-run diff, apply report; detailed plan in §8 (draft).
 - **Phase 4:** device replacement wizard (§6), firmware management, full-network backup export/import, link auto-repair, HA add-on packaging (Ingress).
+
+## 8. Phase 3 — detailed build plan (bulk base configuration) — DRAFT, not approved
+
+**Goal:** set the same base settings on many devices at once, with a preview before any write and a per-device result after. No Wi-Fi, static IP, device password, profile/mode or firmware change: a mistake in any of those can make a device unreachable.
+
+### 8.1 Settings catalogue (exact)
+The catalogue is one table in the backend; the API and the form are both built from it, as §4's form is from `supported_commands()`.
+
+| Setting | Scope | Gen1 | Gen2/3 |
+|---|---|---|---|
+| Name | device (per device, never one value for all) | `/settings?name=` | `Sys.SetConfig` `device.name` |
+| Channel name | relay (per channel) | `/settings/relay/{i}?name=` | `Switch.SetConfig` `name` |
+| Power-on state | relay | `default_state` = `off\|on\|last\|switch` | `initial_state` = `off\|on\|restore_last\|match_input` |
+| Auto-on, auto-off | relay | `auto_on`, `auto_off` in seconds, `0` = off | `auto_on` + `auto_on_delay`, `auto_off` + `auto_off_delay` |
+| Timezone and location | device | `tzautodetect=false`, `timezone`, `lat`, `lng` | `Sys.SetConfig` `location.tz`, `.lat`, `.lon` |
+| MQTT | device | `mqtt_enable`, `mqtt_server`, `mqtt_user`, `mqtt_pass` | `Mqtt.SetConfig` `enable`, `server`, `user`, `pass` |
+
+- The UI uses one vocabulary (`off / on / restore last / follow input`); each adapter translates it. A setting a device lacks is listed as **skipped** with the reason, never dropped silently.
+- **MQTT:** needs a restart to take effect on both generations, and on Gen1 enabling it disables the Shelly cloud connection; the preview says both. The password cannot be read back: it is reported as *sent, cannot be verified*, and is never stored, logged, or returned by the API.
+
+### 8.2 API
+```
+GET  /api/config/settings   → the catalogue: key, scope, type, allowed values, generations
+POST /api/config/plan       → {targets: [{device_id, channel_id?, values}]} → {plan_id, devices: [{device_id, changes: [{key, from, to}], skipped: [{key, reason}], warnings[]}]}
+POST /api/config/apply      → {plan_id, restart: bool} → {job_id}   (409 while a scan or another job runs)
+GET  /api/config/jobs/{id}  → {status, devices: [{device_id, state: pending|ok|partial|failed|skipped, changes[], error, restart_required}]}
+POST /api/config/jobs/{id}/revert → a new plan that restores the `from` values (previewed and applied like any other)
+```
+- **Plan** reads each device live, not from the last scan, and performs no write. A value already in place is not a change.
+- **Apply** refuses a device whose current values differ from the plan's `from` ("changed since the preview"), takes the §5.3 per-device lock, writes, re-reads and compares field by field. At most 4 devices at a time; one failing device never stops the others. Each write is one `audit_log` row (`config_update`), and the device gets a fresh snapshot.
+- **Restarts** happen only with `restart: true`, only on devices that report needing one, and after their writes are verified. Otherwise the report says "restart needed".
+
+### 8.3 Frontend
+Select devices (list with filters by generation, model and online state) → choose settings (only those at least one selected device supports) → preview table, one row per change with *from → to*, skipped items listed → Apply → live per-device result, with **Retry failed** and **Revert**. Demo mode runs the whole flow against the fixtures (`simulated`).
+
+### 8.4 Definition of done — Phase 3
+- [ ] For every catalogue row and generation, encoding a value and reading it back returns the same value (table-driven test, as §5.2).
+- [ ] The preview performs no device write, and lists every skipped setting with a reason.
+- [ ] On real hardware: one relay setting and the timezone applied to one Gen1, one Gen2 and one Gen3 device in one job, visible in each device's own web UI, then reverted to the original values.
+- [ ] A device unplugged mid-job is reported as failed while the others complete.
+- [ ] A device changed after the preview is refused, not overwritten.
+- [ ] The MQTT password appears in no log, snapshot, `audit_log` row or API response.
+- [ ] No device restarts unless the restart option was chosen.
+- [ ] The full flow works in demo mode.
 
 ## Non-goals (v1)
 MQTT edges · drag-to-draw edge creation · Pro/Wave/BLU devices · multi-user auth for the UI · HA add-on packaging (until Phase 4).

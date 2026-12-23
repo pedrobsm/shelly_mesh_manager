@@ -53,6 +53,8 @@ function rowFromStored(url: SlotUrl, index: number): Row {
 }
 
 type Draft = {
+  /** The row this draft replaces; absent when it adds a new one. */
+  editKey?: string;
   targetType: 'shelly' | 'ha_webhook' | 'raw_external';
   deviceId: string;
   channelId: string;
@@ -71,6 +73,30 @@ const EMPTY_DRAFT: Draft = {
   webhookId: '',
   rawUrl: '',
 };
+
+function textParams(params: Record<string, number | string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(params).map(([name, value]) => [name, String(value)]));
+}
+
+/** The form pre-filled from a row (§4). Null when the row's URL was not recognised. */
+function draftFromRow(row: Row): Draft | null {
+  if (row.rebuildable) return null;
+  const { spec } = row;
+  const base: Draft = { ...EMPTY_DRAFT, editKey: row.key };
+  if (spec.kind === 'built') {
+    return {
+      ...base,
+      deviceId: spec.target_device_id,
+      channelId: spec.channel_id,
+      command: spec.command,
+      params: textParams(spec.params),
+    };
+  }
+  if (spec.kind === 'ha_webhook') {
+    return { ...base, targetType: 'ha_webhook', webhookId: spec.webhook_id };
+  }
+  return { ...base, targetType: 'raw_external', rawUrl: spec.url };
+}
 
 export default function SlotEditor({
   slotId,
@@ -101,6 +127,8 @@ export default function SlotEditor({
     setSlot(detail);
     setEnabled(detail.enabled);
     setRows(detail.urls.map(rowFromStored));
+    // The rows were just replaced, so an edit in progress has no row to go back to.
+    setDraft((current) => (current?.editKey ? null : current));
     setStale(false);
     setDirty(false);
     setError(null);
@@ -156,6 +184,18 @@ export default function SlotEditor({
     };
   }, [draft]);
 
+  const startEdit = async (row: Row) => {
+    const initial = draftFromRow(row);
+    if (!initial) return;
+    if (row.spec.kind === 'built') {
+      // A Gen1-style URL aimed at a Gen2/3 device says `timer` where that device's
+      // form says `toggle_after`; the builder reports the target's own names.
+      const native = await api.buildUrl(row.spec).catch(() => null);
+      if (native) initial.params = textParams(native.params);
+    }
+    setDraft(initial);
+  };
+
   const addDraft = () => {
     if (!draft) return;
     const params: Record<string, number> = {};
@@ -183,17 +223,20 @@ export default function SlotEditor({
       spec = { kind: 'raw_external', url: draft.rawUrl.trim() };
       summary = draft.rawUrl.trim();
     }
-    setRows((current) => [
-      ...current,
-      {
-        key: `new-${Date.now()}`,
-        spec,
-        url: preview ?? (spec.kind === 'raw_external' ? spec.url : ''),
-        summary,
-        status: 'new',
-        rebuildable: false,
-      },
-    ]);
+    const row: Row = {
+      key: `new-${Date.now()}`,
+      spec,
+      url: preview ?? (spec.kind === 'raw_external' ? spec.url : ''),
+      summary,
+      status: draft.editKey ? 'changed' : 'new',
+      rebuildable: false,
+    };
+    // An edit replaces its row in place: the order of a slot's URLs is kept.
+    setRows((current) =>
+      draft.editKey
+        ? current.map((candidate) => (candidate.key === draft.editKey ? row : candidate))
+        : [...current, row],
+    );
     setDraft(null);
     setPreview(null);
     setDirty(true);
@@ -303,9 +346,19 @@ export default function SlotEditor({
                 >
                   Test
                 </button>
+                {draftFromRow(row) && (
+                  <button
+                    className="button"
+                    onClick={() => void startEdit(row)}
+                    disabled={draft?.editKey === row.key}
+                  >
+                    Edit
+                  </button>
+                )}
                 <button
                   className="button"
                   onClick={() => {
+                    if (draft?.editKey === row.key) setDraft(null);
                     setRows((current) => current.filter((candidate) => candidate.key !== row.key));
                     setDirty(true);
                   }}
@@ -332,7 +385,7 @@ export default function SlotEditor({
 
       {draft ? (
         <div className="section wizard">
-          <h3>Add URL</h3>
+          <h3>{draft.editKey ? 'Edit URL' : 'Add URL'}</h3>
           <label className="field">
             Target
             <select
@@ -442,7 +495,7 @@ export default function SlotEditor({
 
           <div className="form-row">
             <button className="button primary" onClick={addDraft}>
-              Add
+              {draft.editKey ? 'Update' : 'Add'}
             </button>
             <button className="button" onClick={() => setDraft(null)}>
               Cancel

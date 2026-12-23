@@ -62,22 +62,27 @@ GEN1_PATH_KINDS: dict[str, tuple[str, ...]] = {
     "roller": ("roller", "cover"),
     "light": ("light", "rgbw", "white"),
     "white": ("white", "light"),
-    "color": ("rgbw", "light"),
+    "color": ("rgbw", "rgb", "light"),  # Gen2/3 serve /color/{i} for both components
 }
 
 # Gen2/3 RPC methods of the §3.5 table -> candidate channel kinds.
 RPC_METHOD_KINDS: dict[str, tuple[str, ...]] = {
-    "light.toggle": ("light", "rgbw", "white"),
-    "light.dimup": ("light", "rgbw", "white"),
-    "light.dimdown": ("light", "rgbw", "white"),
-    "light.dimstop": ("light", "rgbw", "white"),
     "switch.set": ("relay",),
     "switch.toggle": ("relay",),
     "cover.open": ("cover", "roller"),
     "cover.close": ("cover", "roller"),
     "cover.stop": ("cover", "roller"),
     "cover.gotoposition": ("cover", "roller"),
-    "light.set": ("light", "rgbw", "white"),
+    # RGB and RGBW are separate components with the same methods as Light (#26).
+    **{
+        f"{component}.{method}": kinds
+        for component, kinds in {
+            "light": ("light", "rgbw", "white"),
+            "rgbw": ("rgbw",),
+            "rgb": ("rgb",),
+        }.items()
+        for method in ("set", "toggle", "dimup", "dimdown", "dimstop")
+    },
 }
 
 
@@ -276,21 +281,21 @@ def match_command(path: str, query: Mapping[str, str]) -> CommandMatch | None:
                 ("cover", "roller"), idx, CMD_SET, _collect(query, {"pos": "pos"})
             )
 
-        elif method == "light.toggle":
+        elif method in {"light.toggle", "rgbw.toggle", "rgb.toggle"}:
             return CommandMatch(RPC_METHOD_KINDS[method], idx, CMD_TOGGLE, {})
 
-        elif method in {"light.dimup", "light.dimdown"}:
+        elif method in RPC_METHOD_KINDS and method.endswith((".dimup", ".dimdown")):
             return CommandMatch(
                 RPC_METHOD_KINDS[method],
                 idx,
-                CMD_DIM_UP if method == "light.dimup" else CMD_DIM_DOWN,
+                CMD_DIM_UP if method.endswith(".dimup") else CMD_DIM_DOWN,
                 _collect(query, {"fade_rate": "fade_rate"}),
             )
 
-        elif method == "light.dimstop":
+        elif method in RPC_METHOD_KINDS and method.endswith(".dimstop"):
             return CommandMatch(RPC_METHOD_KINDS[method], idx, CMD_DIM_STOP, {})
 
-        elif method == "light.set":
+        elif method in {"light.set", "rgbw.set", "rgb.set"}:
             params = _collect(
                 query,
                 {
@@ -303,7 +308,7 @@ def match_command(path: str, query: Mapping[str, str]) -> CommandMatch | None:
             if command is None:
                 command = CMD_SET if "brightness" in params else None
             if command:
-                return CommandMatch(("light", "rgbw", "white"), idx, command, params)
+                return CommandMatch(RPC_METHOD_KINDS[method], idx, command, params)
 
         return None
 
