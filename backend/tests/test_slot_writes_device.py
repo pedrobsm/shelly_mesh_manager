@@ -59,8 +59,9 @@ class FakeDevice:
                         for key, value in parse_qsl(request.url.query.decode())
                         if key == "urls[]" and value
                     ]
+                    # The firmware switches an empty slot off, whatever was asked.
                     self.gen1_slots[(query["name"], int(query["index"]))] = (
-                        query["enabled"] == "true",
+                        query["enabled"] == "true" and bool(urls),
                         urls,
                     )
                 return httpx.Response(200, json={})
@@ -199,6 +200,54 @@ def test_clearing_a_gen1_slot_sends_one_empty_url(client, device):
     assert ("enabled", "false") in params
 
 
+def test_removing_the_last_url_of_an_enabled_gen1_slot_succeeds(client, device, tmp_path):
+    """The editor leaves "Slot enabled" ticked; the firmware switches it off anyway."""
+    client.put(f"/api/slots/{GEN1_SLOT}", json={"enabled": True, "urls": [BUILT]})
+    response = client.put(f"/api/slots/{GEN1_SLOT}", json={"enabled": True, "urls": []})
+
+    assert response.status_code == 200
+    assert response.json()["enabled"] is False
+    assert response.json()["urls"] == []
+    assert audit(tmp_path)[-1] == ("slot_update", "verified")
+    edges = client.get("/api/graph").json()["edges"]
+    assert [edge for edge in edges if edge["sourcePort"] == GEN1_SLOT] == []
+
+
+def test_a_mismatch_leaves_the_app_showing_what_the_device_holds(client, device, tmp_path):
+    """The write is an error, but the old state is not what the device has any more."""
+    device.echo = False
+    device.gen1_slots[("out_on_url", 0)] = (True, ["http://kept.example/"])
+    response = client.put(f"/api/slots/{GEN1_SLOT}", json={"enabled": True, "urls": [BUILT]})
+
+    assert response.status_code == 502
+    assert response.json()["slot_id"] == GEN1_SLOT
+    after = client.get(f"/api/slots/{GEN1_SLOT}").json()
+    assert [url["raw_url"] for url in after["urls"]] == ["http://kept.example/"]
+    edges = client.get("/api/graph").json()["edges"]
+    assert [e["rawUrl"] for e in edges if e["sourcePort"] == GEN1_SLOT] == ["http://kept.example/"]
+
+
+def test_a_webhook_created_with_the_wrong_content_is_followed(client, device):
+    """The hook exists on the device, so the error names the slot that stands for it."""
+    slot = "shellyplus1-hall:newhook:input.toggle_on:0"
+    real = device.handler
+
+    def handler(request):
+        response = real(request)
+        for hook_id, hook in device.hooks.items():
+            if hook_id >= 7:
+                hook["enable"] = False
+        return response
+
+    device.handler = handler
+    if client.get(f"/api/slots/{slot}").status_code == 404:
+        pytest.skip("the fixtures have no empty webhook slot")
+    response = client.put(f"/api/slots/{slot}", json={"enabled": True, "urls": [BUILT]})
+    assert response.status_code == 502
+    assert response.json()["slot_id"] == "shellyplus1-hall:hook:7"
+    assert client.get("/api/slots/shellyplus1-hall:hook:7").json()["enabled"] is False
+
+
 def test_a_device_that_stores_something_else_is_not_a_success(client, device, tmp_path):
     """Verify-after-write is mandatory: no silent success (DoD #23)."""
     device.echo = False  # accepts the write, keeps reporting the old state
@@ -210,7 +259,7 @@ def test_a_device_that_stores_something_else_is_not_a_success(client, device, tm
     assert body["sent"]["urls"] == [BUILT_URL]
     assert body["stored"]["urls"] == []
     assert audit(tmp_path) == [("slot_update", "failed:verify_mismatch")]
-    # Nothing was recorded locally either.
+    # Locally the slot still holds what the device reported, not what was sent.
     assert client.get(f"/api/slots/{GEN1_SLOT}").json()["urls"] == []
 
 

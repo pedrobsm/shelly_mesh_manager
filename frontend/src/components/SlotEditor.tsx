@@ -1,5 +1,5 @@
 /** The slot editor drawer (SPEC §5.4) — the one place Phase 2 writes to a device. */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Device, SlotDetail, SlotUrl, UrlSpec, UrlTestResult } from '../api';
 import { ApiError, api } from '../api';
 
@@ -121,8 +121,12 @@ export default function SlotEditor({
   const [saving, setSaving] = useState(false);
   const [tests, setTests] = useState<Record<string, UrlTestResult>>({});
   const [dirty, setDirty] = useState(false);
+  // The slot on screen. A save can change the id, and re-reading the slot it just
+  // returned would wipe the error shown next to it.
+  const loadedId = useRef<string | null>(null);
 
   const apply = useCallback((detail: SlotDetail) => {
+    loadedId.current = detail.id;
     setCurrentId(detail.id);
     setSlot(detail);
     setEnabled(detail.enabled);
@@ -144,6 +148,7 @@ export default function SlotEditor({
   }, [slotId]);
 
   useEffect(() => {
+    if (loadedId.current === currentId) return;
     api
       .slot(currentId)
       .then(apply)
@@ -260,7 +265,16 @@ export default function SlotEditor({
       if (exc instanceof ApiError) {
         setError(exc.message);
         if (exc.code === 'stale_slot') setStale(true);
-        if (exc.code === 'verify_mismatch') setMismatch(exc.body);
+        if (exc.code === 'verify_mismatch') {
+          // The device changed, only not to what was asked. Show what it holds now;
+          // what was sent stays readable in the block under the error.
+          const id = typeof exc.body.slot_id === 'string' ? exc.body.slot_id : currentId;
+          const actual = await api.slot(id).catch(() => null);
+          if (actual) apply(actual);
+          setError(actual ? `${exc.message}; the slot above is what it holds now` : exc.message);
+          setMismatch({ sent: exc.body.sent, stored: exc.body.stored });
+          onSaved();
+        }
         if (exc.code === 'confirm_delete') {
           setSaving(false);
           if (window.confirm(`${exc.message}\n\nDelete it?`)) return save(true);
@@ -379,7 +393,12 @@ export default function SlotEditor({
               </div>
             </li>
           ))}
-          {rows.length === 0 && <li className="muted">no URLs — this slot does nothing</li>}
+          {rows.length === 0 && (
+            <li className="muted">
+              no URLs — this slot does nothing
+              {slot.device_gen === 1 && enabled && '; the device will switch it off when saved'}
+            </li>
+          )}
         </ul>
       </div>
 

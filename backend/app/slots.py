@@ -295,7 +295,10 @@ async def apply_slot_update(
         )
 
     urls = await resolve_specs(db, list(update.urls), current.urls)
-    wanted = SlotState(update.enabled, urls)
+    # Gen1 firmware never keeps an empty slot enabled: it stores the cleared URLs
+    # and answers `enabled: false`. Asking for that state outright is what lets the
+    # verify below tell a cleared slot from a write the device refused.
+    wanted = SlotState(update.enabled and (slot["gen"] >= 2 or bool(urls)), urls)
     is_new_hook = slot["gen"] >= 2 and gen2.hook_id_of(slot["id"]) is None
     if is_new_hook and not urls:
         raise SlotWriteError(
@@ -344,11 +347,15 @@ async def apply_slot_update(
 
         if not delete_hook and (written.enabled != wanted.enabled or written.urls != wanted.urls):
             await record_attempt(db, device["id"], action, payload, "failed:verify_mismatch")
+            # The re-read is the truth about the device, so keep it: otherwise the
+            # app goes on showing the state from before the write until a scan.
+            stored_id = await _store_locally(db, slot, written, False, created)
             raise SlotWriteError(
                 502,
                 "verify_mismatch",
                 "the device did not store what was sent",
                 {
+                    "slot_id": stored_id,
                     "sent": {"enabled": wanted.enabled, "urls": wanted.urls},
                     "stored": {"enabled": written.enabled, "urls": written.urls},
                 },

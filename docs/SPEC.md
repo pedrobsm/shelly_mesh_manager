@@ -333,9 +333,9 @@ A `built` spec that means the same as a URL already stored on that slot (both re
 Exact inverse of the resolver table (§3.5), emitting the **target's native syntax** (Gen1 path style for Gen1 targets, `/rpc/...` for Gen2/3), percent-encoded. **Required test: generator→resolver roundtrip.** For every command × channel-kind × generation combination, generating a URL and re-parsing it must return the identical (channel, command, params). This single test suite is the correctness backbone of Phase 2 — build it first.
 
 ### 5.3 Write adapters (exact)
-- **Gen1:** `GET /settings/actions?index={i}&name={native_key}&enabled=true|false&urls[]={url}&urls[]={url2}` (Gen1 accepts writes via GET query params; multiple `urls[]` entries; empty `urls[]=` clears).
+- **Gen1:** `GET /settings/actions?index={i}&name={native_key}&enabled=true|false&urls[]={url}&urls[]={url2}` (Gen1 accepts writes via GET query params; multiple `urls[]` entries; empty `urls[]=` clears). The firmware never keeps an empty slot enabled, so a slot saved without URLs is written and expected back as `enabled=false`.
 - **Gen2/3:** `Webhook.Update {id, enable, urls[]}` for existing hooks; `Webhook.Create {cid, event, enable, urls[], name}` when the slot has no hook yet (event from the normalized-event table, validated against `Webhook.ListSupported`); `Webhook.Delete {id}` when the last URL is removed and the user confirms.
-- **Verify-after-write (mandatory):** re-read the slot from the device, compare field-by-field with what was sent; mismatch → the API returns an error with both states — never a silent success. Every write attempt is recorded in `audit_log`.
+- **Verify-after-write (mandatory):** re-read the slot from the device, compare field-by-field with what was sent; mismatch → the API returns an error with both states — never a silent success — and the state read back replaces the local one, so the editor and the graph show what the device holds. Every write attempt is recorded in `audit_log`.
 - One in-flight write per device (per-device async lock); writes rejected with a clear error when the device is offline.
 
 ### 5.4 Frontend
