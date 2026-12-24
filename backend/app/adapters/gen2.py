@@ -289,3 +289,36 @@ async def read_hook(
             urls = [str(url) for url in (hook.get("urls") or []) if str(url).strip()]
             return bool(hook.get("enable", False)), urls
     return None
+
+
+async def write_config(
+    client: httpx.AsyncClient,
+    ip: str,
+    component: str,
+    fields: dict[str, Any],
+    auth: httpx.Auth | None = None,
+) -> bool:
+    """`<Component>.SetConfig` for native fields named by their GetConfig path.
+
+    Returns whether the device says it needs a restart (SPEC §8.1).
+    """
+    name, _, idx = component.partition(":")
+    config: dict[str, Any] = {}
+    for path, value in fields.items():
+        *parents, last = path.split(".")[1:]
+        node = config
+        for parent in parents:
+            node = node.setdefault(parent, {})
+        node[last] = value
+    if name == "mqtt" and "pass" in config and "user" not in config:
+        # The device only accepts a password together with its user.
+        current = await rpc(client, ip, "Mqtt.GetConfig", auth=auth)
+        config["user"] = current.get("user")
+    elif name == "mqtt" and "user" in config and not config["user"]:
+        # Nor does it let go of the user while it still holds a password.
+        config.setdefault("pass", None)
+    params: dict[str, Any] = {"config": config}
+    if idx:
+        params["id"] = int(idx)
+    result = await rpc(client, ip, f"{name.title()}.SetConfig", params, auth)
+    return bool(result.get("restart_required"))

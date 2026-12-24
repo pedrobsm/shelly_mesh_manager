@@ -6,6 +6,7 @@ import GraphView, { type ViewOptions } from './graph/GraphView';
 import DeviceDrawer from './components/DeviceDrawer';
 import SlotEditor from './components/SlotEditor';
 import EdgePopover from './components/EdgePopover';
+import BulkConfig from './components/BulkConfig';
 import Toolbar from './components/Toolbar';
 
 const EMPTY_GRAPH: Graph = { nodes: [], edges: [] };
@@ -41,6 +42,7 @@ export default function App() {
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<GraphEdge | null>(null);
   const [editingSlot, setEditingSlot] = useState<string | null>(null);
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [relayoutToken, setRelayoutToken] = useState(0);
@@ -122,6 +124,7 @@ export default function App() {
         options={options}
         onOptions={(next) => setOptions((current) => ({ ...current, ...next }))}
         onScan={runScan}
+        onBulk={() => setBulkOpen(true)}
         onRelayout={() => setRelayoutToken((token) => token + 1)}
         scanning={scanning}
         status={status}
@@ -172,6 +175,14 @@ export default function App() {
           />
         )}
         <Legend />
+        {/* Stays mounted while closed: a running job and its Revert must survive. */}
+        <BulkConfig
+          open={bulkOpen}
+          devices={devices}
+          demo={demo}
+          onClose={() => setBulkOpen(false)}
+          onApplied={() => void refresh()}
+        />
       </main>
     </div>
   );

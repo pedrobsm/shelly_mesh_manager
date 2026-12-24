@@ -195,3 +195,34 @@ async def read_slot(
             urls = [str(url) for url in (entry.get("urls") or []) if str(url).strip()]
             return bool(entry.get("enabled", False)), urls
     raise DeviceError(f"the device no longer reports an action slot {native_key}[{idx}]")
+
+
+def _form_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return "" if value is None else str(value)
+
+
+async def write_settings(
+    client: httpx.AsyncClient,
+    ip: str,
+    component: str,
+    fields: dict[str, Any],
+    auth: httpx.Auth | None = None,
+) -> None:
+    """Write native `/settings` fields of one component (SPEC §8.1).
+
+    `component` is `settings`, `mqtt`, `cloud` or `relays.N`; field names are the paths
+    `/settings` reports them under. Sent as a form body, never as a query string:
+    httpx logs every URL, and one of these fields is a password.
+    """
+    if component.startswith("relays."):
+        url = f"http://{ip}/settings/relay/{component.split('.')[1]}"
+    elif component == "cloud":
+        url = f"http://{ip}/settings/cloud"
+    else:
+        url = f"http://{ip}/settings"
+    prefix = "mqtt_" if component == "mqtt" else ""
+    form = {prefix + path.rsplit(".", 1)[-1]: _form_value(value) for path, value in fields.items()}
+    response = await client.post(url, data=form, auth=auth)
+    response.raise_for_status()

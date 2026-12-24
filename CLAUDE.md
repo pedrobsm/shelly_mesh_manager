@@ -11,19 +11,21 @@ PR #45, merged 2026-12-23, closed what was left of both phases: the fast scan (#
 known addresses in every full scan (#44), Gen2/3 RGB and RGBW commands (#26), *Edit* on an existing
 URL (#43), and the credentials and Gen3 write checks. The physical unplug (#5) passed too,
 so no Phase 1 or 2 check is left open.
-**Phase 3 is not started:** SPEC §8 is a draft waiting for the user's approval; write no Phase 3 code
-and file no Phase 3 issues before that.
+**Phase 3 (bulk base configuration, SPEC §8) is merged to `main`**: approved by the user
+on 2026-12-24, all eight Definition-of-Done items pass (#48–#55), hardware results in
+`docs/PHASE3-HARDWARE.md`. **Phase 4 is not started:** it has no detailed plan yet.
 
 ### Layout
 ```
 backend/app/   main.py config.py db.py models.py resolver.py generator.py graph.py api.py
-               demo_fixtures.py
+               demo_fixtures.py slots.py (Phase 2 writes) catalogue.py bulk.py (Phase 3)
                discovery/ (__init__.py = scan orchestration, mdns.py, range_scan.py)
                adapters/  (base.py, gen1.py, gen2.py)
 backend/tests/ test_resolver.py (§3.5 table), test_demo_graph.py (§3.8 fixtures),
-               test_roundtrip.py (§5.2 backbone), test_discovery.py, test_snapshots.py, test_auth.py, test_api.py
+               test_roundtrip.py (§5.2 backbone), test_discovery.py, test_snapshots.py, test_auth.py, test_api.py,
+               test_catalogue.py (§8.1 table), test_bulk.py (§8.2 against a fake LAN)
 frontend/src/  api.ts, graph/ (GraphView.tsx nodeRenderer.ts styles.ts),
-               components/ (DeviceDrawer.tsx EdgePopover.tsx Toolbar.tsx)
+               components/ (DeviceDrawer.tsx EdgePopover.tsx Toolbar.tsx SlotEditor.tsx BulkConfig.tsx)
 Dockerfile · docker-compose.yml · Makefile · README.md
 ```
 
@@ -132,6 +134,19 @@ Dockerfile · docker-compose.yml · Makefile · README.md
   at `unassigned:` only when it is genuinely a different device.
 - `scan_runs` rows left open by a restart are closed at startup (#29); `ScanManager` also writes
   an end on cancellation, which covers the orderly shutdown.
+- `catalogue.py` is the single place that knows the §8.1 settings. A setting is encoded into *native
+  fields* named by the path the device reports them under (`relays.0.auto_off`, `switch:0.auto_off`);
+  writing, verifying, the changed-since-preview check and reverting all work on those paths. A revert
+  replays the old native fields, not the old value: a Gen2 `auto_off: false` keeps its own delay.
+- `bulk.py` keeps plans and jobs in memory only, because a plan can hold the MQTT password. Anything
+  that turns a plan, a request or a device's answer into text must not show it: `Change` hides values
+  from `repr`, `DevicePlan.redact()` cleans device errors, the 422 handler omits pydantic's `input`,
+  and `gen1.write_settings()` posts a form because httpx logs every URL.
+- Two Gen1 side effects are catalogue rows with `offered=False` (`location_auto`, `cloud`), so that the
+  preview shows them and a revert undoes them. Switching `tzautodetect` on blanks the location until a
+  lookup answers, and it often does not: `_await_location()` falls back to the old values.
+- `FakeLan` in `test_bulk.py` imitates what the real firmware was seen to do. Extend it when hardware
+  shows something new, rather than only fixing the code.
 - `DATA_DIR` (dev-only, default `/data`) is the one env var not in the §3.2 table.
 
 ### Commands
@@ -151,6 +166,9 @@ Test on hardware; #21 is the hardware pass. (All four were verified on hardware 
 2026-12-18; #41 and #42 are the follow-up defects.) The 2026-10-28 round filed #35–#38 and #39; #35–#37
 are closed, #38 and #39 are fixed and wait on hardware. The prompt for that pass is a comment
 on #21.
+
+Phase 3 Definition-of-Done checkboxes are #48–#55 (`definition-of-done`, `phase-3`, milestone
+*Phase 3 — bulk base configuration*); the pull request for the branch closes them.
 
 ## Manual work handed over
 
@@ -196,7 +214,11 @@ on #21.
       2026-12-22 on `.143`.
 - [x] **Physical unplug (#5)** — passed 2026-12-22 on `.31`: offline while unplugged, online again after,
       its 3 edges unchanged throughout. Details in `docs/PHASE1-REALLAN.md`.
-- [ ] **Approve or change the Phase 3 plan** (SPEC §8): the settings list in §8.1 above all.
+- [x] **Approve or change the Phase 3 plan** (SPEC §8) — approved as drafted, 2026-12-24.
+- [ ] **Switch location detection back on for `192.168.33.41`** (Internet & Security → time zone, or
+      `/settings?tzautodetect=true`). It was on before the Phase 3 tests; its lookup stopped answering, so
+      the time zone and location are set by hand for now.
+- [ ] **Say what Phase 4 should start with** (SPEC §6, §7).
 - [x] **Fix #46** (user report, 2026-12-23) — reproduced and verified in the browser on `.41`.
 - [x] **Decide on #39** — done 2026-12-18: option 2, an untouched row is re-sent byte for byte.
       SPEC §5.1 amended.

@@ -9,6 +9,7 @@ type Props = {
   onOptions: (next: Partial<ViewOptions>) => void;
   onScan: (scope: 'full' | 'known') => void;
   onRelayout: () => void;
+  onBulk: () => void;
   scanning: boolean;
   status: string | null;
 };
@@ -21,6 +22,7 @@ export default function Toolbar({
   onOptions,
   onScan,
   onRelayout,
+  onBulk,
   scanning,
   status,
 }: Props) {
@@ -49,6 +51,14 @@ export default function Toolbar({
       </button>
       <button className="button" onClick={onRelayout}>
         Re-layout
+      </button>
+      <button
+        className="button"
+        onClick={onBulk}
+        disabled={deviceCount === 0}
+        title="Set the same settings on many devices at once"
+      >
+        Bulk settings
       </button>
 
       <input

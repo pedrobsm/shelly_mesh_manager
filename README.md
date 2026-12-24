@@ -80,6 +80,21 @@ snapshots (last 10 per device), and device credentials.
 boundary — protect it like a password file. The UI itself has no authentication;
 do not expose the port to an untrusted network.
 
+## Bulk settings
+
+*Bulk settings* in the toolbar sets the same values on many devices at once: power-on state, auto-on and
+auto-off timers, time zone and location, MQTT, and the names of devices and relays.
+
+1. Choose the devices, then tick only what should change.
+2. The preview reads every device and lists each change, plus everything it will skip and why. Nothing is
+   written until you press *Apply*.
+3. Each device is written, read back and compared. One that fails does not stop the others, and one that
+   changed since the preview is left alone.
+4. *Revert* previews and restores the old values. It works until the page is reloaded or the app restarts.
+
+MQTT settings need a restart, which happens only if you tick the option. The MQTT password is sent to the
+devices but never stored, logged or shown.
+
 ## How the graph is built
 
 - **Nodes** — one per discovered device; plus one external node per non-Shelly URL

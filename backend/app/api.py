@@ -10,6 +10,8 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from . import __version__
 from .adapters.base import channel_label, slot_label
 from .generator import UnsupportedCommand, build_url, supported_commands
+from .bulk import BulkError, BulkManager
+from .catalogue import SETTINGS, timezones
 from .config import Settings
 from .db import Database
 from .discovery import ScanManager, rescan_device
@@ -21,6 +23,13 @@ from .models import (
     BuildRequest,
     BuiltUrlResponse,
     Channel,
+    ConfigApplyRequest,
+    ConfigCatalogue,
+    ConfigJob,
+    ConfigJobStarted,
+    ConfigPlan,
+    ConfigPlanRequest,
+    ConfigSetting,
     Credentials,
     Device,
     DeviceDetail,
@@ -55,6 +64,15 @@ def _settings(request: Request) -> Settings:
 
 def _scans(request: Request) -> ScanManager:
     return request.app.state.scans
+
+
+def _bulk(request: Request) -> BulkManager:
+    return request.app.state.bulk
+
+
+def _refuse_during_job(request: Request) -> None:
+    if _bulk(request).running:
+        raise _fail(409, "job_running", "a configuration job is running; try again when it finishes")
 
 
 def _fail(status_code: int, error: str, detail: str | None = None) -> HTTPException:
@@ -150,6 +168,7 @@ async def health(request: Request) -> Health:
 async def start_scan(request: Request, scope: Literal["full", "known"] = "full") -> ScanStarted:
     """`full` discovers; `known` re-reads only the devices already inventoried."""
     scans = _scans(request)
+    _refuse_during_job(request)
     if scans.running:
         raise _fail(409, "scan_running", "a scan is already running")
     try:
@@ -241,6 +260,7 @@ async def rescan(request: Request, device_id: str) -> RescanResult:
         raise _fail(404, "not_found", f"no device {device_id}")
     if _scans(request).running:
         raise _fail(409, "scan_running", "a full scan is running; try again when it finishes")
+    _refuse_during_job(request)
 
     error = await rescan_device(db, _settings(request), device_id)
     state = await db.fetchone("SELECT online FROM devices WHERE id = ?", (device_id,))
@@ -449,3 +469,67 @@ async def put_layout(request: Request, entries: list[LayoutEntry] = Body(...)) -
         [(entry.node_id, entry.x, entry.y) for entry in entries],
     )
     return Ok()
+
+
+# --- Phase 3: bulk base configuration (SPEC §8.2) -----------------------------
+
+
+def _bulk_failure(exc: BulkError) -> HTTPException:
+    return _fail(exc.status, exc.code, exc.detail)
+
+
+@router.get("/config/settings", response_model=ConfigCatalogue)
+async def config_settings() -> ConfigCatalogue:
+    """The catalogue the form is built from."""
+    return ConfigCatalogue(
+        settings=[
+            ConfigSetting(
+                key=setting.key,
+                label=setting.label,
+                scope=setting.scope,
+                type=setting.type,
+                group=setting.group,
+                options=list(setting.options),
+                unit=setting.unit,
+                individual=setting.individual,
+                generations=[1, 2, 3],
+            )
+            for setting in SETTINGS.values()
+            if setting.offered
+        ],
+        timezones=list(timezones()),
+    )
+
+
+@router.post("/config/plan", response_model=ConfigPlan)
+async def config_plan(request: Request, body: ConfigPlanRequest) -> ConfigPlan:
+    """Read the devices live and say what would change. Writes nothing."""
+    try:
+        return await _bulk(request).plan(body.targets)
+    except BulkError as exc:
+        raise _bulk_failure(exc) from exc
+
+
+@router.post("/config/apply", response_model=ConfigJobStarted, status_code=202)
+async def config_apply(request: Request, body: ConfigApplyRequest) -> ConfigJobStarted:
+    try:
+        return ConfigJobStarted(job_id=await _bulk(request).apply(body.plan_id, body.restart))
+    except BulkError as exc:
+        raise _bulk_failure(exc) from exc
+
+
+@router.get("/config/jobs/{job_id}", response_model=ConfigJob)
+async def config_job(request: Request, job_id: str) -> ConfigJob:
+    try:
+        return _bulk(request).report(job_id)
+    except BulkError as exc:
+        raise _bulk_failure(exc) from exc
+
+
+@router.post("/config/jobs/{job_id}/revert", response_model=ConfigPlan)
+async def config_revert(request: Request, job_id: str) -> ConfigPlan:
+    """A new plan that puts back what this job changed; it still has to be applied."""
+    try:
+        return await _bulk(request).revert(job_id)
+    except BulkError as exc:
+        raise _bulk_failure(exc) from exc

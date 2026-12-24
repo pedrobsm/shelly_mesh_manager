@@ -259,3 +259,101 @@ class Ok(BaseModel):
 class ApiError(BaseModel):
     error: str
     detail: str | None = None
+
+
+# --- Phase 3: bulk base configuration (SPEC §8) -------------------------------
+
+
+class ConfigSetting(BaseModel):
+    key: str
+    label: str
+    scope: Literal["device", "relay"]
+    type: Literal["string", "enum", "number", "bool", "secret"]
+    group: str
+    options: list[str] = Field(default_factory=list)
+    unit: str | None = None
+    individual: bool = False
+    generations: list[int] = Field(default_factory=list)
+
+
+class ConfigCatalogue(BaseModel):
+    settings: list[ConfigSetting]
+    timezones: list[str]
+
+
+class ConfigTarget(BaseModel):
+    device_id: str
+    # Relay settings: this channel, or every relay of the device when absent.
+    channel_id: str | None = None
+    values: dict[str, Any] = Field(default_factory=dict, repr=False)
+
+
+class ConfigPlanRequest(BaseModel):
+    targets: list[ConfigTarget] = Field(min_length=1)
+
+
+class ConfigChange(BaseModel):
+    key: str
+    label: str
+    channel_id: str | None = None
+    channel_label: str | None = None
+    before: Any = Field(default=None, serialization_alias="from")
+    after: Any = Field(default=None, serialization_alias="to")
+    # A password: `from` and `to` are always null.
+    secret: bool = False
+    result: Literal["pending", "verified", "sent", "failed", "not_written", "unknown"] = "pending"
+    detail: str | None = None
+
+
+class ConfigSkipped(BaseModel):
+    key: str
+    label: str
+    channel_id: str | None = None
+    channel_label: str | None = None
+    reason: str
+
+
+class ConfigDevicePlan(BaseModel):
+    device_id: str
+    name: str | None = None
+    ip: str
+    gen: int
+    changes: list[ConfigChange] = Field(default_factory=list)
+    skipped: list[ConfigSkipped] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    # The device could not be read, so nothing is planned for it.
+    error: str | None = None
+    needs_restart: bool = False
+
+
+class ConfigPlan(BaseModel):
+    plan_id: str
+    devices: list[ConfigDevicePlan]
+    simulated: bool = False
+
+
+class ConfigApplyRequest(BaseModel):
+    plan_id: str
+    restart: bool = False
+
+
+class ConfigJobStarted(BaseModel):
+    job_id: str
+
+
+class ConfigJobDevice(BaseModel):
+    device_id: str
+    name: str | None = None
+    ip: str
+    state: Literal["pending", "running", "ok", "partial", "failed", "skipped"]
+    changes: list[ConfigChange] = Field(default_factory=list)
+    error: str | None = None
+    restart_required: bool = False
+    restarted: bool = False
+
+
+class ConfigJob(BaseModel):
+    job_id: str
+    status: Literal["running", "done"]
+    devices: list[ConfigJobDevice]
+    simulated: bool = False

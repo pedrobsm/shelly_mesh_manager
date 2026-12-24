@@ -378,10 +378,12 @@ Purpose: a damaged device is swapped for a new unit and the mesh is restored wit
 
 ## 7. Later phases (updated scope)
 - **Phase 2:** action editing = the guided builder (§4), built per the detailed plan in §5.
-- **Phase 3:** bulk base configuration with per-generation adapters, dry-run diff, apply report; detailed plan in §8 (draft).
+- **Phase 3:** bulk base configuration with per-generation adapters, dry-run diff, apply report; detailed plan in §8.
 - **Phase 4:** device replacement wizard (§6), firmware management, full-network backup export/import, link auto-repair, HA add-on packaging (Ingress).
 
-## 8. Phase 3 — detailed build plan (bulk base configuration) — DRAFT, not approved
+## 8. Phase 3 — detailed build plan (bulk base configuration)
+
+Approved by the user on 2026-12-24.
 
 **Goal:** set the same base settings on many devices at once, with a preview before any write and a per-device result after. No Wi-Fi, static IP, device password, profile/mode or firmware change: a mistake in any of those can make a device unreachable.
 
@@ -394,21 +396,28 @@ The catalogue is one table in the backend; the API and the form are both built f
 | Channel name | relay (per channel) | `/settings/relay/{i}?name=` | `Switch.SetConfig` `name` |
 | Power-on state | relay | `default_state` = `off\|on\|last\|switch` | `initial_state` = `off\|on\|restore_last\|match_input` |
 | Auto-on, auto-off | relay | `auto_on`, `auto_off` in seconds, `0` = off | `auto_on` + `auto_on_delay`, `auto_off` + `auto_off_delay` |
-| Timezone and location | device | `tzautodetect=false`, `timezone`, `lat`, `lng` | `Sys.SetConfig` `location.tz`, `.lat`, `.lon` |
+| Timezone and location | device | `timezone`, `lat`, `lng`; any of them also turns `tzautodetect` off | `Sys.SetConfig` `location.tz`, `.lat`, `.lon` |
 | MQTT | device | `mqtt_enable`, `mqtt_server`, `mqtt_user`, `mqtt_pass` | `Mqtt.SetConfig` `enable`, `server`, `user`, `pass` |
 
+- **Consequences are changes too.** On Gen1, writing a location value turns off its automatic detection, and enabling MQTT turns off the Shelly cloud connection. Both appear in the preview as their own row, and a revert undoes them. They cannot be chosen by themselves.
+- **Detection on Gen1:** switching it back on blanks the time zone and location until the device's lookup answers, which can fail. A revert therefore does not write the old location; it waits up to 20 s for one, and if none comes it writes the old values by hand and reports the detection as failed. A device is never left without a time zone.
+- **Time zones** are checked against the IANA list, because Gen1 stores any text it is given.
+- Gen1 settings are written as a form body, never as a query string: the app logs URLs, and one of these fields is a password.
+- **MQTT user and password** go together on Gen2/3: a password without a user is refused by the device, and so is clearing the user while a password is stored. The app skips the first and clears both in the second case.
 - The UI uses one vocabulary (`off / on / restore last / follow input`); each adapter translates it. A setting a device lacks is listed as **skipped** with the reason, never dropped silently.
 - **MQTT:** needs a restart to take effect on both generations, and on Gen1 enabling it disables the Shelly cloud connection; the preview says both. The password cannot be read back: it is reported as *sent, cannot be verified*, and is never stored, logged, or returned by the API.
 
 ### 8.2 API
 ```
 GET  /api/config/settings   → the catalogue: key, scope, type, allowed values, generations
-POST /api/config/plan       → {targets: [{device_id, channel_id?, values}]} → {plan_id, devices: [{device_id, changes: [{key, from, to}], skipped: [{key, reason}], warnings[]}]}
+POST /api/config/plan       → {targets: [{device_id, channel_id?, values}]} → {plan_id, devices: [{device_id, changes: [{key, from, to}], skipped: [{key, reason}], warnings[], error, needs_restart}]}
 POST /api/config/apply      → {plan_id, restart: bool} → {job_id}   (409 while a scan or another job runs)
-GET  /api/config/jobs/{id}  → {status, devices: [{device_id, state: pending|ok|partial|failed|skipped, changes[], error, restart_required}]}
+GET  /api/config/jobs/{id}  → {status, devices: [{device_id, state: pending|ok|partial|failed|skipped, changes[], error, restart_required, restarted}]}
 POST /api/config/jobs/{id}/revert → a new plan that restores the `from` values (previewed and applied like any other)
 ```
-- **Plan** reads each device live, not from the last scan, and performs no write. A value already in place is not a change.
+- **Plan** reads each device live, not from the last scan, and performs no write. A value already in place is not a change. A relay setting without `channel_id` means every relay of the device. A device that cannot be read gets an `error` and no changes; so does an address where another device (another MAC) now answers.
+- Plans and jobs are held **in memory only** (a plan for 30 minutes, the last 20 jobs), because a plan can hold a password. A plan is applied once. Restarting the app loses them, and with them the option to revert.
+- A change ends as `verified`, `sent` (the password), `failed`, `not_written`, or `unknown` (written, but the device stopped answering before it could be checked). A revert covers everything but `not_written`.
 - **Apply** refuses a device whose current values differ from the plan's `from` ("changed since the preview"), takes the §5.3 per-device lock, writes, re-reads and compares field by field. At most 4 devices at a time; one failing device never stops the others. Each write is one `audit_log` row (`config_update`), and the device gets a fresh snapshot.
 - **Restarts** happen only with `restart: true`, only on devices that report needing one, and after their writes are verified. Otherwise the report says "restart needed".
 
@@ -416,14 +425,14 @@ POST /api/config/jobs/{id}/revert → a new plan that restores the `from` values
 Select devices (list with filters by generation, model and online state) → choose settings (only those at least one selected device supports) → preview table, one row per change with *from → to*, skipped items listed → Apply → live per-device result, with **Retry failed** and **Revert**. Demo mode runs the whole flow against the fixtures (`simulated`).
 
 ### 8.4 Definition of done — Phase 3
-- [ ] For every catalogue row and generation, encoding a value and reading it back returns the same value (table-driven test, as §5.2).
-- [ ] The preview performs no device write, and lists every skipped setting with a reason.
-- [ ] On real hardware: one relay setting and the timezone applied to one Gen1, one Gen2 and one Gen3 device in one job, visible in each device's own web UI, then reverted to the original values.
-- [ ] A device unplugged mid-job is reported as failed while the others complete.
-- [ ] A device changed after the preview is refused, not overwritten.
-- [ ] The MQTT password appears in no log, snapshot, `audit_log` row or API response.
-- [ ] No device restarts unless the restart option was chosen.
-- [ ] The full flow works in demo mode.
+- [x] For every catalogue row and generation, encoding a value and reading it back returns the same value (table-driven test, as §5.2).
+- [x] The preview performs no device write, and lists every skipped setting with a reason.
+- [x] On real hardware: one relay setting and the timezone applied to one Gen1, one Gen2 and one Gen3 device in one job, visible in each device's own web UI, then reverted to the original values.
+- [x] A device unplugged mid-job is reported as failed while the others complete.
+- [x] A device changed after the preview is refused, not overwritten.
+- [x] The MQTT password appears in no log, snapshot, `audit_log` row or API response.
+- [x] No device restarts unless the restart option was chosen.
+- [x] The full flow works in demo mode.
 
 ## Non-goals (v1)
 MQTT edges · drag-to-draw edge creation · Pro/Wave/BLU devices · multi-user auth for the UI · HA add-on packaging (until Phase 4).

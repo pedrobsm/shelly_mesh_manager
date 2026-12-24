@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from .api import router
+from .bulk import BulkManager
 from .config import settings
 from .db import init_db
 from .demo_fixtures import seed_demo
@@ -40,7 +41,7 @@ async def _periodic_scan(app: FastAPI) -> None:
     while True:
         await asyncio.sleep(interval)
         scans: ScanManager = app.state.scans
-        if scans.running:
+        if scans.running or app.state.bulk.running:
             continue
         try:
             await scans.start()
@@ -54,6 +55,7 @@ async def lifespan(app: FastAPI):
     app.state.db = db
     app.state.settings = settings
     app.state.scans = ScanManager(db, settings)
+    app.state.bulk = BulkManager(db, settings, app.state.scans)
 
     # Housekeeping before anything reads or writes the inventory: records stored
     # under a stale id are re-keyed (#27, #28) and scans a restart cut short are
@@ -83,6 +85,7 @@ async def lifespan(app: FastAPI):
             ticker.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await ticker
+        await app.state.bulk.cancel()
         await app.state.scans.cancel()
         await db.close()
 
@@ -104,7 +107,15 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
     return JSONResponse(
-        status_code=422, content={"error": "invalid_request", "detail": str(exc.errors())}
+        status_code=422,
+        content={
+            "error": "invalid_request",
+            # Without `input`: it repeats the request, which may hold a password.
+            "detail": "; ".join(
+                f"{'.'.join(str(part) for part in error.get('loc', ()))}: {error.get('msg')}"
+                for error in exc.errors()
+            ),
+        },
     )
 
 
