@@ -161,6 +161,82 @@ export type UrlTestResult = {
 
 export type AppSettings = { ha_base_url: string | null };
 
+// --- Phase 3: bulk base configuration (SPEC §8) -------------------------------
+
+export type ConfigValue = string | number | boolean | null;
+
+export type ConfigSetting = {
+  key: string;
+  label: string;
+  scope: 'device' | 'relay';
+  type: 'string' | 'enum' | 'number' | 'bool' | 'secret';
+  group: string;
+  options: string[];
+  unit: string | null;
+  individual: boolean;
+  generations: number[];
+};
+
+export type ConfigCatalogue = { settings: ConfigSetting[]; timezones: string[] };
+
+export type ConfigTarget = {
+  device_id: string;
+  channel_id?: string;
+  values: Record<string, ConfigValue>;
+};
+
+export type ConfigChange = {
+  key: string;
+  label: string;
+  channel_id: string | null;
+  channel_label: string | null;
+  from: ConfigValue;
+  to: ConfigValue;
+  secret: boolean;
+  result: 'pending' | 'verified' | 'sent' | 'failed' | 'not_written' | 'unknown';
+  detail: string | null;
+};
+
+export type ConfigSkipped = {
+  key: string;
+  label: string;
+  channel_id: string | null;
+  channel_label: string | null;
+  reason: string;
+};
+
+export type ConfigDevicePlan = {
+  device_id: string;
+  name: string | null;
+  ip: string;
+  gen: number;
+  changes: ConfigChange[];
+  skipped: ConfigSkipped[];
+  warnings: string[];
+  error: string | null;
+  needs_restart: boolean;
+};
+
+export type ConfigPlan = { plan_id: string; devices: ConfigDevicePlan[]; simulated: boolean };
+
+export type ConfigJobDevice = {
+  device_id: string;
+  name: string | null;
+  ip: string;
+  state: 'pending' | 'running' | 'ok' | 'partial' | 'failed' | 'skipped';
+  changes: ConfigChange[];
+  error: string | null;
+  restart_required: boolean;
+  restarted: boolean;
+};
+
+export type ConfigJob = {
+  job_id: string;
+  status: 'running' | 'done';
+  devices: ConfigJobDevice[];
+  simulated: boolean;
+};
+
 /** An API error that carries the server's {error, detail, ...} body. */
 export class ApiError extends Error {
   constructor(
@@ -235,6 +311,17 @@ export const api = {
     }),
   testUrl: (url: string) =>
     request<UrlTestResult>('url/test', { method: 'POST', body: JSON.stringify({ url }) }),
+  configSettings: () => request<ConfigCatalogue>('config/settings'),
+  configPlan: (targets: ConfigTarget[]) =>
+    request<ConfigPlan>('config/plan', { method: 'POST', body: JSON.stringify({ targets }) }),
+  configApply: (plan_id: string, restart: boolean) =>
+    request<{ job_id: string }>('config/apply', {
+      method: 'POST',
+      body: JSON.stringify({ plan_id, restart }),
+    }),
+  configJob: (id: string) => request<ConfigJob>(`config/jobs/${encodeURIComponent(id)}`),
+  configRevert: (id: string) =>
+    request<ConfigPlan>(`config/jobs/${encodeURIComponent(id)}/revert`, { method: 'POST' }),
   settings: () => request<AppSettings>('settings'),
   saveSettings: (ha_base_url: string | null) =>
     request<AppSettings>('settings', { method: 'PUT', body: JSON.stringify({ ha_base_url }) }),

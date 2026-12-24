@@ -59,6 +59,49 @@ def _synthetic(device_id: str, events: list[tuple[str, str, int, str]]) -> list[
     ]
 
 
+def _gen1_settings(name: str, mac: str, mode: str, relays: list[str]) -> dict:
+    """The part of a Gen1 `/settings` that bulk configuration reads (SPEC §8.1)."""
+    return {
+        "name": name,
+        "mode": mode,
+        "device": {"mac": mac},
+        "timezone": "Europe/Lisbon",
+        "lat": 38.72,
+        "lng": -9.14,
+        "tzautodetect": True,
+        "mqtt": {"enable": False, "server": "192.168.33.3:1883", "user": ""},
+        "cloud": {"enabled": True},
+        "relays": [
+            {"name": relay, "default_state": "off", "auto_on": 0.0, "auto_off": 0.0}
+            for relay in relays
+        ],
+        "rollers": [{}] if mode == "roller" else [],
+    }
+
+
+def _gen2_config(name: str, mac: str, profile: str, switches: list[str]) -> dict:
+    """The part of a Gen2/3 `Shelly.GetConfig` that bulk configuration reads."""
+    return {
+        "sys": {
+            "device": {"name": name, "mac": mac, "profile": profile},
+            "location": {"tz": "Europe/Lisbon", "lat": 38.72, "lon": -9.14},
+        },
+        "mqtt": {"enable": False, "server": None, "user": None},
+        "input:0": {},
+        **{
+            f"switch:{idx}": {
+                "name": switch,
+                "initial_state": "match_input",
+                "auto_on": False,
+                "auto_on_delay": 60.0,
+                "auto_off": False,
+                "auto_off_delay": 60.0,
+            }
+            for idx, switch in enumerate(switches)
+        },
+    }
+
+
 def fixtures() -> list[DeviceInventory]:
     """The exact fixture network of SPEC §3.8."""
     livingroom = DeviceInventory(
@@ -86,7 +129,8 @@ def fixtures() -> list[DeviceInventory]:
             _gen1_slot("shelly25-livingroom", "out_on_url", 0, "relay", "out_on", enabled=True),
             _gen1_slot("shelly25-livingroom", "btn_on_url", 1, "input", "btn_on", enabled=False),
         ],
-        config={"settings": {"name": "Living room", "mode": "relay"}, "actions": {}},
+        config={"settings": _gen1_settings("Living room", "A4CF12F45B10", "relay",
+                                           ["Ceiling light", "Reading lamp"]), "actions": {}},
     )
 
     blinds = DeviceInventory(
@@ -104,7 +148,8 @@ def fixtures() -> list[DeviceInventory]:
             _gen1_slot("shelly25-blinds", "roller_stop_url", 0, "roller", "roller_stop",
                        enabled=True, urls=["http://192.168.1.21/roller/0?go=stop"]),
         ],
-        config={"settings": {"name": "Blinds living room", "mode": "roller"}, "actions": {}},
+        config={"settings": _gen1_settings("Blinds living room", "A4CF12F45B20", "roller",
+                                           ["", ""]), "actions": {}},
     )
 
     blinds2 = DeviceInventory(
@@ -122,7 +167,8 @@ def fixtures() -> list[DeviceInventory]:
             _gen1_slot("shelly25-blinds2", "roller_stop_url", 0, "roller", "roller_stop",
                        enabled=False),
         ],
-        config={"settings": {"name": "Blinds kitchen", "mode": "roller"}, "actions": {}},
+        config={"settings": _gen1_settings("Blinds kitchen", "A4CF12F45B21", "roller",
+                                           ["", ""]), "actions": {}},
     )
 
     hall = DeviceInventory(
@@ -146,7 +192,7 @@ def fixtures() -> list[DeviceInventory]:
                                              ("input.toggle_on", "input", 0, "btn_on")]),
         ],
         config={
-            "config": {"switch:0": {"name": "Hall light"}, "input:0": {}},
+            "config": _gen2_config("Hall", "A8032ABD7CB0", "switch", ["Hall light"]),
             "webhooks": {},
             "supported": {"types": {"switch.on": {}, "switch.off": {}, "input.toggle_on": {}}},
         },
@@ -168,7 +214,8 @@ def fixtures() -> list[DeviceInventory]:
             _gen1_slot("shelly1pm-porch", "btn_on_url", 0, "input", "btn_on", enabled=True,
                        urls=["http://192.168.1.99/relay/0?turn=on"]),
         ],
-        config={"settings": {"name": "Porch", "mode": "relay"}, "actions": {}},
+        config={"settings": _gen1_settings("Porch", "A4CF12F45B12", "relay", ["Porch light"]),
+                "actions": {}},
     )
 
     garage = DeviceInventory(
@@ -193,8 +240,8 @@ def fixtures() -> list[DeviceInventory]:
                        enabled=True, name="Poll hall",
                        urls=["http://192.168.1.11/status"]),
         ],
-        config={"config": {"cover:0": {"name": "Garage door"},
-                           "sys": {"device": {"profile": "cover"}}},
+        config={"config": {**_gen2_config("Garage", "A8032ABD7CD3", "cover", []),
+                           "cover:0": {"name": "Garage door"}},
                 "webhooks": {}, "supported": {}},
     )
 
