@@ -203,37 +203,68 @@ async def close_unfinished_scans(db: Database) -> int:
     return len(rows)
 
 
-async def store_snapshot(db: Database, device_id: str, config: dict[str, Any]) -> bool:
+def _comparable(config: dict[str, Any]) -> dict[str, Any]:
+    """The config without its live readings. Stored values are left out: their
+    keys are the user's own, so none of them can be called volatile by name."""
+    return strip_volatile({key: value for key, value in config.items() if key != "kvs"})
+
+
+async def store_snapshot(
+    db: Database, device_id: str, config: dict[str, Any], unread: Iterable[str] = ()
+) -> bool:
     """Store a config snapshot when the config really changed (keep the last 10).
 
     Comparison ignores the volatile fields of `VOLATILE_KEYS` — Gen1 `/settings`
     carries a clock and other per-read values, which otherwise made every scan
     look like a config change and filled the ring with noise (issue #12). What is
     stored stays the verbatim config, since Phase 4 restores a device from it.
+
+    A script may write a stored value (`kvs`) at any time, so a change in those
+    alone refreshes the latest snapshot instead of pushing a useful one out of
+    the ring. `unread` names parts the device did not give this time: they keep
+    their last known value, or are listed as unread when there is none.
     """
     latest = await db.fetchone(
         """
-        SELECT config FROM config_snapshots
+        SELECT id, config, pinned FROM config_snapshots
         WHERE device_id = ? ORDER BY taken_at DESC, rowid DESC LIMIT 1
         """,
         (device_id,),
     )
-    stable = strip_volatile(config)
+    try:
+        stored = json.loads(latest["config"]) if latest is not None else None
+    except json.JSONDecodeError:
+        stored = None
+
+    config = dict(config)
+    missing = []
+    for part in unread:
+        if stored is not None and part in stored:
+            config[part] = stored[part]
+        else:
+            missing.append(part)
+    if missing:
+        config["unread"] = missing
+    stable = _comparable(config)
 
     if latest is not None:
-        try:
-            previous = strip_volatile(json.loads(latest["config"]))
-        except json.JSONDecodeError:
-            previous = None
+        previous = _comparable(stored) if stored is not None else None
         if previous is not None:
             if canonical_json(previous) == canonical_json(stable):
-                return False
+                if canonical_json(stored.get("kvs")) == canonical_json(config.get("kvs")):
+                    return False
+                if not latest["pinned"]:
+                    await db.execute(
+                        "UPDATE config_snapshots SET config = ?, taken_at = ? WHERE id = ?",
+                        (canonical_json(config), now_iso(), latest["id"]),
+                    )
+                    return False
             # Name what moved: on real hardware this is how an unknown volatile
             # field gets found and added to VOLATILE_KEYS.
             log.info(
                 "config changed on %s: %s",
                 device_id,
-                ", ".join(changed_paths(previous, stable)) or "(unknown)",
+                ", ".join(changed_paths(previous, stable)) or "kvs",
             )
 
     await db.execute(
@@ -243,9 +274,9 @@ async def store_snapshot(db: Database, device_id: str, config: dict[str, Any]) -
     await db.execute(
         """
         DELETE FROM config_snapshots
-        WHERE device_id = ? AND id NOT IN (
+        WHERE device_id = ? AND pinned = 0 AND id NOT IN (
           SELECT id FROM config_snapshots
-          WHERE device_id = ? ORDER BY taken_at DESC, rowid DESC LIMIT ?
+          WHERE device_id = ? AND pinned = 0 ORDER BY taken_at DESC, rowid DESC LIMIT ?
         )
         """,
         (device_id, device_id, SNAPSHOTS_PER_DEVICE),
@@ -364,7 +395,38 @@ async def store_inventory(db: Database, inv: DeviceInventory) -> None:
         ],
     )
     if inv.config:
-        await store_snapshot(db, inv.id, inv.config)
+        await store_snapshot(db, inv.id, inv.config, inv.unread)
+
+
+async def remove_device(db: Database, device_id: str) -> bool:
+    """Forget an offline device: everything stored about it, but not `audit_log`.
+
+    Never talks to the device. Actions elsewhere that call it keep their URLs and
+    turn into dangling edges. False when it is gone or online after all.
+    """
+    async with db.transaction() as conn:
+        cursor = await conn.execute(
+            """
+            SELECT d.ip, d.name, d.model, d.last_seen,
+                   (SELECT COUNT(*) FROM config_snapshots s WHERE s.device_id = d.id) AS snapshots
+            FROM devices d WHERE d.id = ? AND d.online = 0
+            """,
+            (device_id,),
+        )
+        row = await cursor.fetchone()
+        if row is None:
+            return False
+        # Channels, slots, URLs, edges, credentials and snapshots cascade.
+        await conn.execute("DELETE FROM devices WHERE id = ?", (device_id,))
+        await conn.execute("DELETE FROM node_layout WHERE node_id = ?", (device_id,))
+        await conn.execute(
+            """INSERT INTO audit_log (id, ts, device_id, action, payload, result)
+               VALUES (?, ?, ?, 'device_remove', ?, 'ok')""",
+            (str(uuid.uuid4()), now_iso(), device_id, canonical_json(dict(row))),
+        )
+    await rebuild_edges(db)
+    log.info("removed device %s", device_id)
+    return True
 
 
 def partial_identity(probe_result: ProbeResult) -> tuple[str, str]:
@@ -517,7 +579,7 @@ async def run_scan(
         if settings.demo_mode:
             from ..demo_fixtures import seed_demo
 
-            device_ids = await seed_demo(db)
+            device_ids = await seed_demo(db, scan=True)
         else:
             if scope == "known":
                 candidates = await known_addresses(db)

@@ -128,6 +128,8 @@ def fixtures() -> list[DeviceInventory]:
             # Enabled but empty, and disabled: both hidden until "Show inactive actions".
             _gen1_slot("shelly25-livingroom", "out_on_url", 0, "relay", "out_on", enabled=True),
             _gen1_slot("shelly25-livingroom", "btn_on_url", 1, "input", "btn_on", enabled=False),
+            _gen1_slot("shelly25-livingroom", "btn_off_url", 0, "input", "btn_off", enabled=True,
+                       urls=["http://192.168.1.14/relay/0?turn=off"]),
         ],
         config={"settings": _gen1_settings("Living room", "A4CF12F45B10", "relay",
                                            ["Ceiling light", "Reading lamp"]), "actions": {}},
@@ -213,6 +215,8 @@ def fixtures() -> list[DeviceInventory]:
             # Enabled action pointing at an IP that is not (and never was) in the inventory.
             _gen1_slot("shelly1pm-porch", "btn_on_url", 0, "input", "btn_on", enabled=True,
                        urls=["http://192.168.1.99/relay/0?turn=on"]),
+            _gen1_slot("shelly1pm-porch", "btn_off_url", 0, "input", "btn_off", enabled=True,
+                       urls=["http://192.168.1.14/relay/1?turn=off"]),
         ],
         config={"settings": _gen1_settings("Porch", "A4CF12F45B12", "relay", ["Porch light"]),
                 "actions": {}},
@@ -245,11 +249,43 @@ def fixtures() -> list[DeviceInventory]:
                 "webhooks": {}, "supported": {}},
     )
 
-    return [livingroom, blinds, blinds2, hall, porch, garage]
+    # Offline (§9.8): two other devices still call it. For removing and replacing.
+    entrance = DeviceInventory(
+        id=OFFLINE_ID,
+        ip="192.168.1.14",
+        gen=1,
+        model="SHSW-25",
+        name="Entrance",
+        fw_version="20230913-112003/v1.14.0",
+        profile="relay",
+        raw_info={"type": "SHSW-25", "mac": "A4CF12F45B14", "auth": False,
+                  "fw": "20230913-112003/v1.14.0", "num_outputs": 2},
+        channels=[
+            InventoryChannel("relay", 0, "Entrance light"),
+            InventoryChannel("relay", 1, "Doorstep"),
+        ],
+        slots=[
+            _gen1_slot(OFFLINE_ID, "btn_on_url", 0, "input", "btn_on", enabled=True,
+                       urls=["http://192.168.1.11/relay/0?turn=on"]),
+        ],
+        config={"settings": _gen1_settings("Entrance", "A4CF12F45B14", "relay",
+                                           ["Entrance light", "Doorstep"]),
+                "actions": {"btn_on_url": [{"index": 0, "enabled": True,
+                                            "urls": ["http://192.168.1.11/relay/0?turn=on"]}]}},
+    )
+
+    return [livingroom, blinds, blinds2, hall, porch, garage, entrance]
 
 
-async def seed_demo(db: Database) -> list[str]:
-    """Seed the fixture network into the DB. Returns the seeded device ids."""
+OFFLINE_ID = "shelly25-entrance"
+
+
+async def seed_demo(db: Database, *, scan: bool = False) -> list[str]:
+    """Seed the fixture network into the DB. Returns the ids of what is online.
+
+    A scan cannot find a device that is off, so once the offline one has been
+    removed only a restart of the demo brings it back.
+    """
     from .discovery import store_inventory
 
     devices = fixtures()
@@ -257,5 +293,10 @@ async def seed_demo(db: Database) -> list[str]:
     placeholders = ",".join("?" for _ in ids)
     await db.execute(f"DELETE FROM devices WHERE id NOT IN ({placeholders})", ids)
     for device in devices:
+        if device.id == OFFLINE_ID:
+            known = await db.fetchone("SELECT 1 AS x FROM devices WHERE id = ?", (OFFLINE_ID,))
+            if known is None and scan:
+                continue
         await store_inventory(db, device)
-    return ids
+    await db.execute("UPDATE devices SET online = 0 WHERE id = ?", (OFFLINE_ID,))
+    return [device_id for device_id in ids if device_id != OFFLINE_ID]

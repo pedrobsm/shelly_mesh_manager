@@ -252,6 +252,9 @@ class DemoAccess:
         return json.loads(row["config"]) if row is not None else {}
 
     async def read(self) -> dict[str, Any]:
+        row = await self.db.fetchone("SELECT online FROM devices WHERE id = ?", (self.device_id,))
+        if row is None or not row["online"]:
+            raise httpx.ConnectTimeout("")
         return (await self._stored()).get("config" if self.gen >= 2 else "settings") or {}
 
     async def write(self, component: str, fields: dict[str, Any]) -> bool:
