@@ -3,11 +3,22 @@
 from __future__ import annotations
 
 import itertools
+import json
+import logging
 from typing import Any
 
 import httpx
 
-from .base import DeviceError, DeviceInventory, InventoryChannel, InventorySlot, ProbeResult
+from .base import (
+    DeviceError,
+    DeviceInventory,
+    InventoryChannel,
+    InventorySlot,
+    ProbeResult,
+    RpcError,
+)
+
+log = logging.getLogger(__name__)
 
 _rpc_ids = itertools.count(1)
 
@@ -139,11 +150,18 @@ async def rpc(
     payload: dict[str, Any] = {"id": next(_rpc_ids), "method": method}
     if params:
         payload["params"] = params
-    response = await client.post(f"http://{ip}/rpc", json=payload, auth=auth)
+    # Plain UTF-8, not httpx's `json=`: that escapes non-ASCII as \uXXXX, which
+    # the firmware does not decode — "Sótão" was stored as "S?t?o" (#76).
+    response = await client.post(
+        f"http://{ip}/rpc",
+        content=json.dumps(payload, ensure_ascii=False).encode(),
+        headers={"Content-Type": "application/json"},
+        auth=auth,
+    )
     response.raise_for_status()
     body = response.json()
     if isinstance(body, dict) and body.get("error"):
-        raise DeviceError(f"{method}: {body['error']}")
+        raise RpcError(method, body["error"])
     result = body.get("result") if isinstance(body, dict) else None
     return result if isinstance(result, dict) else {}
 
@@ -189,6 +207,93 @@ def slots_from_hooks(device_id: str, hooks: list[dict[str, Any]]) -> list[Invent
     return slots
 
 
+# --- what only a snapshot needs (SPEC §9.2) ------------------------------------
+
+NO_HANDLER = 404  # the RPC error of a method this device does not have
+MAX_PAGES = 200
+
+
+async def read_script(
+    client: httpx.AsyncClient, ip: str, script_id: int, auth: httpx.Auth | None = None
+) -> str:
+    """The whole code of one script.
+
+    A long script arrives in chunks cut at a byte count. A character cut in two
+    comes back as U+FFFD, so it is dropped and read again as the next chunk's
+    first; `offset` counts bytes.
+    """
+    code = ""
+    for _ in range(MAX_PAGES):
+        params = {"id": script_id, "offset": len(code.encode())}
+        answer = await rpc(client, ip, "Script.GetCode", params, auth)
+        chunk = str(answer.get("data") or "")
+        if not answer.get("left"):
+            return code + chunk
+        whole = chunk.rstrip("\ufffd") or chunk
+        if not whole:
+            break
+        code += whole
+    raise DeviceError(f"Script.GetCode: script {script_id} did not come to an end")
+
+
+async def read_scripts(
+    client: httpx.AsyncClient, ip: str, auth: httpx.Auth | None = None
+) -> list[dict[str, Any]]:
+    scripts = (await rpc(client, ip, "Script.List", auth=auth)).get("scripts") or []
+    return [
+        {**script, "code": await read_script(client, ip, script["id"], auth)} for script in scripts
+    ]
+
+
+async def read_schedules(
+    client: httpx.AsyncClient, ip: str, auth: httpx.Auth | None = None
+) -> list[dict[str, Any]]:
+    return (await rpc(client, ip, "Schedule.List", auth=auth)).get("jobs") or []
+
+
+async def read_kvs(
+    client: httpx.AsyncClient, ip: str, auth: httpx.Auth | None = None
+) -> dict[str, Any]:
+    """Stored values as `{key: value}`, whichever way this firmware lists them."""
+    values: dict[str, Any] = {}
+    offset = 0
+    for _ in range(MAX_PAGES):
+        params = {"offset": offset} if offset else None
+        answer = await rpc(client, ip, "KVS.GetMany", params, auth)
+        items = answer.get("items") or []
+        if isinstance(items, dict):  # older firmware: everything at once, by key
+            return {key: item.get("value") for key, item in items.items()}
+        values.update({item["key"]: item.get("value") for item in items})
+        offset += len(items)
+        if not items or offset >= int(answer.get("total") or 0):
+            return values
+    raise DeviceError("KVS.GetMany did not come to an end")
+
+
+SNAPSHOT_PARTS = {"schedules": read_schedules, "scripts": read_scripts, "kvs": read_kvs}
+
+
+async def snapshot_parts(
+    client: httpx.AsyncClient, ip: str, auth: httpx.Auth | None = None
+) -> tuple[dict[str, Any], list[str]]:
+    """(what was read, names of the parts that could not be).
+
+    A part the device has no method for is in neither. A failure here never
+    costs the device its inventory: the graph does not need these.
+    """
+    parts: dict[str, Any] = {}
+    unread: list[str] = []
+    for name, read in SNAPSHOT_PARTS.items():
+        try:
+            parts[name] = await read(client, ip, auth)
+        except Exception as exc:
+            if isinstance(exc, RpcError) and exc.code == NO_HANDLER:
+                continue
+            log.warning("%s: %s not read: %s", ip, name, str(exc) or type(exc).__name__)
+            unread.append(name)
+    return parts, unread
+
+
 async def inventory(
     client: httpx.AsyncClient, probe_result: ProbeResult, auth: httpx.Auth | None = None
 ) -> DeviceInventory:
@@ -198,6 +303,7 @@ async def inventory(
     config = await rpc(client, ip, "Shelly.GetConfig", auth=auth)
     supported = await rpc(client, ip, "Webhook.ListSupported", auth=auth)
     hook_list = await rpc(client, ip, "Webhook.List", auth=auth)
+    parts, unread = await snapshot_parts(client, ip, auth)
 
     merged_info = {**(probe_result.info or {}), **info}
     device_id = str(merged_info.get("id") or merged_info.get("mac") or ip)
@@ -220,7 +326,8 @@ async def inventory(
             slots_from_hooks(device_id, hook_list.get("hooks") or [])
             + synthetic_slots(device_id, config, supported, hook_list.get("hooks") or [])
         ),
-        config={"config": config, "webhooks": hook_list, "supported": supported},
+        config={"config": config, "webhooks": hook_list, "supported": supported, **parts},
+        unread=unread,
     )
 
 

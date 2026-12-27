@@ -43,6 +43,9 @@ body {
 .button:disabled { opacity: 0.55; cursor: default; }
 .button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .button.primary:hover { background: #1d4ed8; }
+.button.danger { background: #b91c1c; border-color: #b91c1c; color: #fff; }
+.button.danger:hover { background: #991b1b; }
+.callers { margin-bottom: 10px; }
 .button.ghost { border: none; background: transparent; font-size: 15px; }
 
 .search {

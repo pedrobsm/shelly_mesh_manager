@@ -1,6 +1,6 @@
 /** Click a node -> all channels, all action slots with raw URLs, firmware (SPEC §1.4). */
 import { useEffect, useState } from 'react';
-import type { DeviceDetail, GraphNode } from '../api';
+import type { DeviceDetail, DeviceReference, GraphNode } from '../api';
 import { api } from '../api';
 
 type Props = {
@@ -213,6 +213,17 @@ export default function DeviceDrawer({ node, onClose, onChanged, onEditSlot }: P
             </ul>
           </div>
 
+          {!device.online && (
+            <RemoveDevice
+              key={device.id}
+              device={device}
+              onRemoved={() => {
+                onChanged();
+                onClose();
+              }}
+            />
+          )}
+
           <details className="section">
             <summary>Raw device info</summary>
             <pre className="raw-block">{JSON.stringify(device.raw_info, null, 2)}</pre>
@@ -220,5 +231,87 @@ export default function DeviceDrawer({ node, onClose, onChanged, onEditSlot }: P
         </>
       )}
     </aside>
+  );
+}
+
+/** Forget a device that is gone (SPEC §9.1): says what goes and who still calls it. */
+function RemoveDevice({ device, onRemoved }: { device: DeviceDetail; onRemoved: () => void }) {
+  const [callers, setCallers] = useState<DeviceReference[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = async (task: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await task();
+    } catch (exc) {
+      setError((exc as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="section">
+      <h3>Remove device</h3>
+      {callers === null ? (
+        <>
+          <p className="muted small">
+            This device is offline. If it is gone for good, the app can forget it.
+          </p>
+          <button
+            className="button"
+            disabled={busy}
+            onClick={() => run(async () => setCallers(await api.references(device.id)))}
+          >
+            Remove…
+          </button>
+        </>
+      ) : (
+        <>
+          <p className="small">
+            This deletes the device&rsquo;s actions, position and stored password from this app, and
+            its {device.snapshot_count} saved configuration{device.snapshot_count === 1 ? '' : 's'}.
+            Without those, its settings can no longer be copied to a replacement. Nothing is sent to
+            the device; if it comes back, a scan adds it as new.
+          </p>
+          {callers.length > 0 && (
+            <>
+              <p className="small">
+                {callers.length === 1 ? 'One action still calls it' : `${callers.length} actions still call it`}{' '}
+                and will show as broken (red):
+              </p>
+              <ul className="list callers">
+                {callers.map((caller) => (
+                  <li key={`${caller.slot_id} ${caller.raw_url}`}>
+                    {caller.device_name ?? caller.device_id} · {caller.slot_label}
+                    {caller.enabled ? '' : ' (disabled)'}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <div className="form-row">
+            <button
+              className="button danger"
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  await api.removeDevice(device.id);
+                  onRemoved();
+                })
+              }
+            >
+              {busy ? 'Removing…' : 'Remove device'}
+            </button>
+            <button className="button" disabled={busy} onClick={() => setCallers(null)}>
+              Cancel
+            </button>
+          </div>
+        </>
+      )}
+      {error && <p className="error">{error}</p>}
+    </div>
   );
 }

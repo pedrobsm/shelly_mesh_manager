@@ -76,7 +76,8 @@ CREATE TABLE IF NOT EXISTS config_snapshots (
   id         TEXT PRIMARY KEY,
   device_id  TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
   taken_at   TEXT NOT NULL,
-  config     TEXT NOT NULL
+  config     TEXT NOT NULL,
+  pinned     INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS scan_runs (
@@ -116,6 +117,10 @@ CREATE INDEX IF NOT EXISTS idx_edges_slot ON edges(src_slot_id);
 CREATE INDEX IF NOT EXISTS idx_snapshots_device ON config_snapshots(device_id, taken_at);
 """
 
+# Columns added after a table first shipped (SPEC §9.8). `CREATE TABLE IF NOT
+# EXISTS` leaves an existing table alone, so these are added at startup.
+ADDED_COLUMNS = (("config_snapshots", "pinned", "INTEGER NOT NULL DEFAULT 0"),)
+
 
 class Database:
     """One connection, serialized through a lock (single-writer workload)."""
@@ -132,7 +137,15 @@ class Database:
         await self._conn.execute("PRAGMA journal_mode=WAL")
         await self._conn.execute("PRAGMA foreign_keys=ON")
         await self._conn.executescript(SCHEMA)
+        await self._add_missing_columns(self._conn)
         await self._conn.commit()
+
+    @staticmethod
+    async def _add_missing_columns(conn: aiosqlite.Connection) -> None:
+        for table, column, definition in ADDED_COLUMNS:
+            cursor = await conn.execute(f"PRAGMA table_info({table})")
+            if column not in {row["name"] for row in await cursor.fetchall()}:
+                await conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
     async def close(self) -> None:
         if self._conn is not None:

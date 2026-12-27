@@ -42,7 +42,11 @@ def test_all_fixture_devices_present(graph):
         "shellyplus1-hall",
         "shelly1pm-porch",
         "shellyplus2pm-garage",
+        "shelly25-entrance",
     }
+    assert [n.id for n in graph.nodes if n.online is False and n.type == "shelly"] == [
+        "shelly25-entrance"
+    ]
 
 
 def test_input_ports_always_present(graph):
@@ -187,4 +191,4 @@ async def test_concurrent_rebuilds_do_not_collide(tmp_path):
     await asyncio.gather(*(rebuild_edges(db) for _ in range(8)))
     rows = await db.fetchall("SELECT id FROM edges")
     await db.close()
-    assert len(rows) == 7  # the fixture's edges, once each
+    assert len(rows) == 10  # the fixture's edges, once each

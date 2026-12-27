@@ -13,7 +13,9 @@ URL (#43), and the credentials and Gen3 write checks. The physical unplug (#5) p
 so no Phase 1 or 2 check is left open.
 **Phase 3 (bulk base configuration, SPEC §8) is merged to `main`**: approved by the user
 on 2026-12-24, all eight Definition-of-Done items pass (#48–#55), hardware results in
-`docs/PHASE3-HARDWARE.md`. **Phase 4 is not started:** it has no detailed plan yet.
+`docs/PHASE3-HARDWARE.md`. **Phase 4 (SPEC §9) was approved by the user on
+2026-12-27** and is built in seven steps, one pull request each. Step 4.1 (remove a device, complete
+snapshots; #57, #58, #76) is built. Next: 4.2, replacing a device of the same family.
 
 ### Layout
 ```
@@ -23,7 +25,8 @@ backend/app/   main.py config.py db.py models.py resolver.py generator.py graph.
                adapters/  (base.py, gen1.py, gen2.py)
 backend/tests/ test_resolver.py (§3.5 table), test_demo_graph.py (§3.8 fixtures),
                test_roundtrip.py (§5.2 backbone), test_discovery.py, test_snapshots.py, test_auth.py, test_api.py,
-               test_catalogue.py (§8.1 table), test_bulk.py (§8.2 against a fake LAN)
+               test_catalogue.py (§8.1 table), test_bulk.py (§8.2 against a fake LAN),
+               test_remove_device.py (§9.1), test_snapshot_parts.py (§9.2)
 frontend/src/  api.ts, graph/ (GraphView.tsx nodeRenderer.ts styles.ts),
                components/ (DeviceDrawer.tsx EdgePopover.tsx Toolbar.tsx SlotEditor.tsx BulkConfig.tsx)
 Dockerfile · docker-compose.yml · Makefile · README.md
@@ -145,6 +148,16 @@ Dockerfile · docker-compose.yml · Makefile · README.md
 - Two Gen1 side effects are catalogue rows with `offered=False` (`location_auto`, `cloud`), so that the
   preview shows them and a revert undoes them. Switching `tzautodetect` on blanks the location until a
   lookup answers, and it often does not: `_await_location()` falls back to the old values.
+- Gen2/3 request bodies are plain UTF-8 (`gen2.rpc()`), never httpx's `json=`: the firmware does not decode
+  `\uXXXX` and stored "Sótão" damaged (#76).
+- A Gen2/3 snapshot also holds `schedules`, `scripts` (with code) and `kvs` (`gen2.snapshot_parts()`), read
+  on every scan because `cfg_rev` does not move when they change. A part that fails to read keeps its last
+  known value; it must never look deleted, and it never costs the device its inventory. A change in `kvs`
+  alone refreshes the latest snapshot. Pinned snapshots are neither changed nor pruned.
+- `discovery.remove_device()` forgets an offline device and never talks to it. Tables with a foreign key to
+  `devices` cascade; `node_layout` has none and is deleted by hand. `audit_log` stays.
+- New columns go into both `SCHEMA` and `ADDED_COLUMNS` in `db.py`: existing databases only get the second.
+- The demo's offline device (`OFFLINE_ID`) comes back on a restart, not on a scan, once it was removed.
 - `FakeLan` in `test_bulk.py` imitates what the real firmware was seen to do. Extend it when hardware
   shows something new, rather than only fixing the code.
 - `DATA_DIR` (dev-only, default `/data`) is the one env var not in the §3.2 table.
@@ -169,6 +182,10 @@ on #21.
 
 Phase 3 Definition-of-Done checkboxes are #48–#55 (`definition-of-done`, `phase-3`, milestone
 *Phase 3 — bulk base configuration*); the pull request for the branch closes them.
+
+Phase 4 Definition-of-Done checkboxes are #57–#75 (`definition-of-done`, `phase-4`, milestone 4), in the
+order of SPEC §9.10: #57–#58 step 4.1, #59–#63 4.2, #64–#65 4.3, #66–#67 4.4, #68–#69 4.5, #70–#71 4.6,
+#72–#73 4.7, #74–#75 every step.
 
 ## Manual work handed over
 
@@ -218,7 +235,11 @@ Phase 3 Definition-of-Done checkboxes are #48–#55 (`definition-of-done`, `phas
 - [ ] **Switch location detection back on for `192.168.33.41`** (Internet & Security → time zone, or
       `/settings?tzautodetect=true`). It was on before the Phase 3 tests; its lookup stopped answering, so
       the time zone and location are set by hand for now.
-- [ ] **Say what Phase 4 should start with** (SPEC §6, §7).
+- [x] **Approve or change the Phase 4 plan** (SPEC §9) — approved as drafted, 2026-12-27.
+- [ ] **Let the dev host sign in to the new Docker host `192.168.33.9`** (its key in root's `authorized_keys`).
+      The container then moves there with the next deployment, and the old one is deleted after the new one
+      is tested.
+- [ ] **For step 4.2:** unplug `.31` when asked, so that `.143` can take its place.
 - [x] **Fix #46** (user report, 2026-12-23) — reproduced and verified in the browser on `.41`.
 - [x] **Decide on #39** — done 2026-12-18: option 2, an untouched row is re-sent byte for byte.
       SPEC §5.1 amended.

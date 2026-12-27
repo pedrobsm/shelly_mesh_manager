@@ -237,6 +237,16 @@ export type ConfigJob = {
   simulated: boolean;
 };
 
+/** An action on another device that calls this one (SPEC §9.1). */
+export type DeviceReference = {
+  slot_id: string;
+  slot_label: string;
+  device_id: string;
+  device_name: string | null;
+  enabled: boolean;
+  raw_url: string;
+};
+
 /** An API error that carries the server's {error, detail, ...} body. */
 export class ApiError extends Error {
   constructor(
@@ -325,6 +335,10 @@ export const api = {
   settings: () => request<AppSettings>('settings'),
   saveSettings: (ha_base_url: string | null) =>
     request<AppSettings>('settings', { method: 'PUT', body: JSON.stringify({ ha_base_url }) }),
+  references: (id: string) =>
+    request<DeviceReference[]>(`devices/${encodeURIComponent(id)}/references`),
+  removeDevice: (id: string) =>
+    request<{ ok: boolean }>(`devices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   setCredentials: (id: string, username: string, password: string) =>
     request<{ ok: boolean }>(`devices/${encodeURIComponent(id)}/credentials`, {
       method: 'POST',

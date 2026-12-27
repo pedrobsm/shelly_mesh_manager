@@ -74,7 +74,9 @@ alongside the 10 s mDNS browse, so a /24 takes about 11 s in all.
 
 State lives in `/data` (mounted from `./data`), a single SQLite file `mesh.db`:
 inventory, action slots and URLs, derived edges, node positions, per-scan config
-snapshots (last 10 per device), and device credentials.
+snapshots (last 10 per device), and device credentials. Snapshots of Gen2/3 devices
+include the code of their scripts and their stored values, with any key or password
+you put in there.
 
 **Device credentials are stored in plain text in `/data`.** `/data` is the trust
 boundary — protect it like a password file. The UI itself has no authentication;
@@ -94,6 +96,13 @@ auto-off timers, time zone and location, MQTT, and the names of devices and rela
 
 MQTT settings need a restart, which happens only if you tick the option. The MQTT password is sent to the
 devices but never stored, logged or shown.
+
+## Removing a device
+
+An offline device has a *Remove…* button in its panel. The app then forgets it: actions, position, stored
+password and saved configurations. The dialog first lists every action on other devices that still calls it;
+those stay as they are and show as red edges. Nothing is sent to any device, and a removed device that comes
+back is found again by a full scan.
 
 ## How the graph is built
 

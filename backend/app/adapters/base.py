@@ -33,6 +33,8 @@ VOLATILE_KEYS = frozenset(
         "old_version",
         "serial",
         "cfg_changed_cnt",
+        "cfg_rev",
+        "rev",
         "last_error",
     }
 )
@@ -95,6 +97,7 @@ VOLATILE_IN_CONTAINER: dict[str, frozenset[str]] = {
             "source",
         }
     ),
+    "scripts": frozenset({"running"}),
 }
 
 
@@ -157,6 +160,14 @@ class DeviceError(Exception):
     """A device could not be inventoried; the scan carries on regardless."""
 
 
+class RpcError(DeviceError):
+    """A Gen2/3 device answered a call with an error of its own."""
+
+    def __init__(self, method: str, error: Any) -> None:
+        super().__init__(f"{method}: {error}")
+        self.code = error.get("code") if isinstance(error, dict) else None
+
+
 class AuthRequired(DeviceError):
     """Device answered 401 and no working credentials are known."""
 
@@ -202,6 +213,8 @@ class DeviceInventory:
     channels: list[InventoryChannel] = field(default_factory=list)
     slots: list[InventorySlot] = field(default_factory=list)
     config: dict[str, Any] = field(default_factory=dict)
+    # Parts of `config` the device has but did not give this time.
+    unread: list[str] = field(default_factory=list)
 
     def config_json(self) -> str:
         return canonical_json(self.config)

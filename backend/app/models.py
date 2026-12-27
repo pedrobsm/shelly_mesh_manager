@@ -99,6 +99,17 @@ class DeviceDetail(Device):
     last_snapshot_at: str | None = None
 
 
+class DeviceReference(BaseModel):
+    """An action on another device that calls this one (SPEC §9.1)."""
+
+    slot_id: str
+    slot_label: str
+    device_id: str
+    device_name: str | None = None
+    enabled: bool
+    raw_url: str
+
+
 # --- Phase 2: the guided action builder (SPEC §4, §5.1) ----------------------
 
 

@@ -58,13 +58,13 @@ def test_health(client):
 
 def test_graph_is_seeded_on_startup(client):
     graph = client.get("/api/graph").json()
-    assert len(graph["nodes"]) == 8
-    assert len(graph["edges"]) == 7
+    assert len(graph["nodes"]) == 9
+    assert len(graph["edges"]) == 10
 
 
 def test_devices_include_channels_slots_and_urls(client):
     devices = client.get("/api/devices").json()
-    assert len(devices) == 6
+    assert len(devices) == 7
     livingroom = next(d for d in devices if d["id"] == "shelly25-livingroom")
     assert [c["kind"] for c in livingroom["channels"]] == ["relay", "relay"]
     slot = next(s for s in livingroom["slots"] if s["native_key"] == "btn_on_url")
@@ -110,7 +110,7 @@ def test_rescan_single_device(client):
     assert response.status_code == 200
     assert response.json() == {"ok": True, "online": True, "error": None}
     # The edge cache is rebuilt, so the graph still resolves after a single-device pass.
-    assert len(client.get("/api/graph").json()["edges"]) == 7
+    assert len(client.get("/api/graph").json()["edges"]) == 10
 
 
 def test_rescan_unknown_device_is_404(client):

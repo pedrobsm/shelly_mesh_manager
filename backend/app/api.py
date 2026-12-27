@@ -14,7 +14,7 @@ from .bulk import BulkError, BulkManager
 from .catalogue import SETTINGS, timezones
 from .config import Settings
 from .db import Database
-from .discovery import ScanManager, rescan_device
+from .discovery import ScanManager, remove_device, rescan_device
 from .graph import build_graph, load_device_refs
 from .models import (
     ActionSlot,
@@ -33,6 +33,7 @@ from .models import (
     Credentials,
     Device,
     DeviceDetail,
+    DeviceReference,
     Graph,
     Health,
     LayoutEntry,
@@ -48,7 +49,7 @@ from .models import (
     UrlTestRequest,
     UrlTestResult,
 )
-from .slots import SlotWriteError, apply_slot_update, revision_of, test_url
+from .slots import SlotWriteError, apply_slot_update, device_lock, revision_of, test_url
 from .resolver import external_label, format_command_label, resolve
 
 router = APIRouter(prefix="/api")
@@ -229,6 +230,53 @@ async def get_device(request: Request, device_id: str) -> DeviceDetail:
         snapshot_count=len(snapshots),
         last_snapshot_at=snapshots[0]["taken_at"] if snapshots else None,
     )
+
+
+@router.get("/devices/{device_id}/references", response_model=list[DeviceReference])
+async def device_references(request: Request, device_id: str) -> list[DeviceReference]:
+    """Every action on another device that calls this one (SPEC §9.8)."""
+    db = _db(request)
+    if await db.fetchone("SELECT 1 AS x FROM devices WHERE id = ?", (device_id,)) is None:
+        raise _fail(404, "not_found", f"no device {device_id}")
+    rows = await db.fetchall(
+        """
+        SELECT s.id AS slot_id, s.source_kind, s.source_idx, s.event, s.enabled,
+               d.id AS device_id, d.name AS device_name, u.raw_url
+        FROM edges e
+        JOIN action_urls u ON u.id = e.action_url_id
+        JOIN action_slots s ON s.id = u.slot_id
+        JOIN devices d ON d.id = s.device_id
+        WHERE e.target_device_id = ? AND s.device_id <> ?
+        ORDER BY d.name, d.id, s.source_kind, s.source_idx, s.event, u.position
+        """,
+        (device_id, device_id),
+    )
+    return [
+        DeviceReference(
+            slot_id=row["slot_id"],
+            slot_label=slot_label(row["source_kind"], row["source_idx"], row["event"]),
+            device_id=row["device_id"],
+            device_name=row["device_name"],
+            enabled=bool(row["enabled"]),
+            raw_url=row["raw_url"],
+        )
+        for row in rows
+    ]
+
+
+@router.delete("/devices/{device_id}", response_model=Ok)
+async def delete_device(request: Request, device_id: str) -> Ok:
+    """Forget a device that is offline. Nothing is sent to it (SPEC §9.1)."""
+    db = _db(request)
+    if _scans(request).running:
+        raise _fail(409, "scan_running", "a scan is running; try again when it finishes")
+    _refuse_during_job(request)
+    async with device_lock(device_id):
+        if await remove_device(db, device_id):
+            return Ok()
+    if await db.fetchone("SELECT 1 AS x FROM devices WHERE id = ?", (device_id,)) is None:
+        raise _fail(404, "not_found", f"no device {device_id}")
+    raise _fail(409, "device_online", "this device is online; the next scan would add it again")
 
 
 @router.post("/devices/{device_id}/credentials", response_model=Ok)

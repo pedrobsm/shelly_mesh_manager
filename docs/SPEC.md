@@ -270,6 +270,8 @@ Toolbar: two scan buttons with progress — *Full Scan* (`scope=full`) and *Scan
 - `shellyplus2pm-garage` (Gen3, cover profile): hook `input.toggle_on`, **disabled**, URL to `Cover.Open` of itself → hidden by default, dashed self-loop when "Show inactive" is on; plus one `unparsed` URL (`/status`) to `shellyplus1-hall`.
 - External node "Home Assistant" with the webhook port.
 
+§9.8 adds devices for the Phase 4 flows: `shelly25-entrance` (Gen1, offline), which two of the devices above also call.
+
 This fixture exercises every node type, every edge status, both port-visibility rules, self-loop rendering, and all label formats.
 
 ### 3.9 Build & run (must be exactly this)
@@ -362,6 +364,8 @@ Exact inverse of the resolver table (§3.5), emitting the **target's native synt
 
 ## 6. Device replacement wizard (Phase 4 — normative)
 
+The detailed plan is §9.3; where the two differ, §9 applies.
+
 Purpose: a damaged device is swapped for a new unit and the mesh is restored without manual reconfiguration. Runs as a step-by-step wizard:
 
 1. **Select the device to replace** — typically shown offline; source of truth is its **latest config snapshot** (§2), so the wizard works even though the old device is dead.
@@ -379,7 +383,7 @@ Purpose: a damaged device is swapped for a new unit and the mesh is restored wit
 ## 7. Later phases (updated scope)
 - **Phase 2:** action editing = the guided builder (§4), built per the detailed plan in §5.
 - **Phase 3:** bulk base configuration with per-generation adapters, dry-run diff, apply report; detailed plan in §8.
-- **Phase 4:** device replacement wizard (§6), firmware management, full-network backup export/import, link auto-repair, HA add-on packaging (Ingress).
+- **Phase 4:** removing devices, device replacement wizard (§6), link repair, full-network backup export/import, firmware management, Home Assistant packaging (Ingress); detailed plan in §9.
 
 ## 8. Phase 3 — detailed build plan (bulk base configuration)
 
@@ -434,5 +438,214 @@ Select devices (list with filters by generation, model and online state) → cho
 - [x] No device restarts unless the restart option was chosen.
 - [x] The full flow works in demo mode.
 
+## 9. Phase 4 — detailed build plan
+
+Approved by the user on 2026-12-27.
+
+**Goal:** keep the mesh working when the hardware changes: remove a device that is gone, replace one that broke, repair links that point nowhere, back everything up, update firmware, and run inside Home Assistant.
+
+Each step below is its own pull request with its own Definition of Done, built in this order. Every step uses the plan → apply → verify machinery of §8.2 (live read, no write in the plan, refusal when the device changed since, read-back, one `audit_log` row per write, per-device lock, one job at a time and never during a scan).
+
+| Step | What | Why here |
+|---|---|---|
+| 4.1 | Remove a device; complete snapshots | Small, and snapshots must be complete *before* a device dies |
+| 4.2 | Replace a device: same model or same generation family | The main purpose of the phase |
+| 4.3 | Replace a device: Gen1 → Gen2/3 | Needs the translation tables |
+| 4.4 | Repair broken links | Reuses the URL rewriting of 4.2 |
+| 4.5 | Backup and import | Moves the data to another host, which 4.7 needs |
+| 4.6 | Firmware updates | Independent of the others |
+| 4.7 | Home Assistant app | Last: it packages the finished product |
+
+### 9.1 Remove a device (4.1)
+Removing makes the app forget a device. It never writes to the device.
+
+- Offered in the device drawer for a device that is **offline** or marked `replaced`. An online device is refused (`409 device_online`): the next scan would add it again.
+- The confirmation names what goes: its actions, config snapshots, stored credentials and position. It lists every action on other devices that still calls it, and says that without its snapshots the device can no longer be replaced (4.2).
+- Removal deletes the `devices` row (channels, slots, URLs, edges, credentials and snapshots go by cascade) and its `node_layout` row, in one transaction, then rebuilds the edges. `audit_log` rows stay, plus one new `device_remove` row.
+- URLs on other devices are not touched. They now point at an address without a device and show as red dangling edges, which 4.4 can repair.
+- There is no block list: a removed device that comes back on the network is found and added as new.
+- Its address leaves the list every scan checks (`known_addresses()`, #44).
+
+### 9.2 Complete snapshots (4.1)
+A dead device can only be restored from its last snapshot. Today a Gen2/3 snapshot holds `Shelly.GetConfig`, the webhooks and the supported events, but **not** schedules, scripts or stored values.
+
+- The Gen2/3 snapshot gains `schedules` (`Schedule.List`), `scripts` (`Script.List` plus `Script.GetCode`, read in chunks until nothing is `left`) and `kvs` (`KVS.GetMany`). A device without one of these components has none; that is not an error. Gen1 needs nothing: its schedules are in `/settings`.
+- Script code and stored values are read on every scan: `cfg_rev` does not move when either changes (checked on `.143`, fw 1.4.99). A 40-device scan still has to stay under 30 s (§3.10).
+- `Script.GetCode` is asked without `len`. A chunk that ends inside a multi-byte character comes back with that character replaced, so the reader drops it and starts the next chunk there.
+- `KVS.GetMany` answers `items` as an object on older firmware and as a list with `offset` and `total` on newer; both are stored as `{key: value}`.
+- A part that could not be read, other than one the device does not have, keeps its value from the previous snapshot. A failed read must never look like a deleted script.
+- Running state, memory use and revision counters are volatile (`adapters/base.py`): an untouched device still adds no snapshot. A `kvs` value may be written by a script at any time, so a change in `kvs` *alone* updates the latest snapshot instead of adding one; otherwise it would push the useful ones out of the ring.
+- Script code and stored values can contain passwords the user put there. They stay in `/data`, like the credentials (README, "Data & security"), and are never logged.
+- New column `config_snapshots.pinned`: a pinned snapshot is not counted in the last 10 and is not pruned. The rollback snapshots of 4.2 are pinned.
+
+### 9.3 Replace a device (4.2, 4.3)
+Amends §6 where stated. The app cannot join a new device to the Wi-Fi: the user does that first, with Shelly's own app or page. The wizard starts from two devices that are both in the inventory.
+
+**1. The old device.** Any device with a snapshot. The latest one is preselected; an older one can be chosen, by date and with what differs. The old device may still work (an upgrade), but then its address cannot be taken over.
+
+**2. The new device.** Any other online device. One that has no name and no enabled action is listed first, as *new*. Choosing any other shows what will be overwritten and needs a second confirmation. The generation, model, mode and MAC are read live.
+
+**3. What is copied.** An allow-list in one table (`transfer.py`), like §8.1: each row names a setting and its native field per generation. Whatever a snapshot holds that is in neither the table nor the *never copied* list is reported as "not copied", so that a new firmware field cannot be lost without a word.
+
+| Copied | Gen1 | Gen2/3 |
+|---|---|---|
+| Mode | `mode` | `Shelly.SetProfile` |
+| Everything in §8.1 except the MQTT password | yes | yes |
+| Inputs | `btn_type`, `btn_reverse`, `longpush_time` | `input:N` `name`, `type`, `invert`, `enable`; `in_mode` |
+| Relays | `appliance_type`, `schedule`, `schedule_rules` | power, current and voltage limits |
+| Roller / cover | travel times, input mode, swaps, obstacle and safety settings | the `cover:N` settings of the same names |
+| Lights | the per-light settings of `/settings/light/N` and its colour and white variants | `light:N`, `rgb:N`, `rgbw:N` |
+| Device | LED, eco mode, time server, CoIoT, discoverable | `sys` equivalents, Bluetooth, cloud |
+| Actions | every slot, enabled or not | every webhook |
+| Schedules, scripts, stored values | in the relay and roller rules | `Schedule.Create`, `Script.Create` + `PutCode` + `SetConfig`, `KVS.Set` |
+
+*Never copied:* MAC, serial and hardware data, firmware, live readings, the device password, PIN code, Wi-Fi network and password, an MQTT client id or topic prefix that is the old device's own id, and roller calibration, which has to be run again on the new motor connection. The report lists the ones the user has to act on: *set a password*, *enter the MQTT password* (an optional field in the wizard, handled as in §8.1) and *calibrate the roller*.
+
+**4. Which devices fit** (replaces §6 step 3):
+- *Same model:* everything above, channel by channel.
+- *Same family, other model* (Gen1 → Gen1, or Gen2/3 → Gen2/3): the settings both have. A channel of the old device that the new one lacks is listed with every action that uses it.
+- *Gen1 → Gen2/3* (step 4.3): settings are translated through the §8.1 vocabulary; actions through the table below. *Gen2/3 → Gen1* is refused.
+
+| Gen1 action | Gen2/3 event | Needs |
+|---|---|---|
+| `btn_on_url` / `btn_off_url` | `input.toggle_on` / `input.toggle_off` | input type `switch` |
+| `shortpush_url`, `longpush_url`, `double_shortpush_url`, `triple_shortpush_url` | `input.button_push`, `_longpush`, `_double_push`, `_triple_push` | input type `button` |
+| `out_on_url` / `out_off_url` | `switch.on` / `switch.off` | relay mode |
+| `roller_open_url`, `roller_close_url`, `roller_stop_url` | `cover.open`, `cover.closed`, `cover.stopped` | cover profile |
+| `shortpush_longpush_url`, `longpush_shortpush_url`, and any other | — | listed as not translatable |
+
+One Gen2/3 input is either a switch or a button. When a Gen1 input has active actions of both kinds, `btn_type` decides and the others are listed. Every event is checked against `Webhook.ListSupported` of the new device. `btn_type` maps `momentary` → `momentary`, `toggle` → `follow`, `edge` → `flip`, `detached` → `detached`; anything else is listed. Gen1 weekly rules become `Schedule.Create` jobs.
+
+**5. The address** — one of two, chosen by the user:
+
+- **Take over the old address** (preselected when the old device is offline and had a static address). The new device gets the old address, mask, gateway and DNS server. Refused unless: nothing answers at that address, checked again right before the write; it is in the same subnet as the new device's current address; and the gateway is in that subnet. It is the **last** write to the new device. Success means that the new device's MAC answers at the old address within 60 s. If it does not, the app looks for it with a full scan, reports where it is, and explains how to reach it. The preview reminds the user of a DHCP reservation in the router, which the app cannot see.
+- **Keep the new address.** Every action URL that calls the old device is rewritten, on every other device *and* among the copied actions that call the device itself.
+
+**6. How URLs are rewritten** (amends §6 step 4, which asked for the generator in every case):
+- Between devices of the same family **only the host changes**; path and query keep their exact bytes, as in #39. This also carries over URLs the resolver cannot parse.
+- From Gen1 to Gen2/3 the URL is rebuilt by the generator (§5.2). One that cannot be parsed, or has no equivalent, is listed for the user to rebuild.
+- An offline device cannot be rewritten: it is listed, and 4.4 offers the same change once it is back.
+- Schedules, scripts and stored values on other devices that contain the old address are **listed, never edited**. So is the reminder that Home Assistant and other systems keep their own references, which the app cannot see.
+
+**7. Order of writes.** Pinned snapshot of the new device → mode (this deletes its webhooks and schedules, and restarts it) → settings → stored values and scripts → actions → schedules → address → the other devices' URLs → a restart only if the user allowed it → read everything back. A failure on the new device stops the job before the address and before any other device is touched.
+
+**8. Finishing.** The old device is marked `replaced` only when the new one is fully verified, or when the user accepts the listed gaps. It keeps its history, disappears from the graph unless *Show replaced devices* is on, is no longer scanned, and can be removed (9.1). Its position on the canvas moves to the new device. If it ever answers a scan again, it becomes a normal device and the app says so.
+
+**9. When something goes wrong.** Running the wizard again continues where it stopped, because what is already in place is not a change. **Roll back** plans the new device's pinned snapshot back onto it and the old URLs onto the others, previewed like any plan. It remains available after an app restart. The address is rolled back only while the device answers.
+
+### 9.4 Repair broken links (4.4)
+"Auto-repair" means that the app finds the fix. It never writes without the user's confirmation.
+
+- New table `device_addresses (device_id, ip, first_seen, last_seen)`, filled by every scan and seeded with the current addresses. It records which device lived where.
+- **Broken:** a dangling URL whose address the history gives to exactly one device that now has another address, or that was replaced. Proposed: the same URL with that device's (or its replacement's) current address.
+- **Suspicious:** a URL whose address used to belong to another device than the one that has it now, when that change is newer than the URL. It works, but may switch the wrong thing. It is listed with both candidates and nothing is preselected.
+- **Unknown:** any other dangling URL, including a channel the target does not have. No proposal; the row opens the slot editor (§5.4), where the action can be rebuilt or removed.
+- The list opens from the *dangling* badge in the toolbar. Selected repairs go through one preview and one job, rewritten by the rules of 9.3 item 6.
+
+### 9.5 Backup and import (4.5)
+- **Export** downloads one JSON file: a format version, devices, channels, actions, **all** snapshots, positions, address history and app settings. Device credentials are left out unless the user ticks them; the form then says that the file holds passwords in plain text. The form always says that snapshots may contain scripts with keys in them.
+- **Import** loads such a file into *this app*. It writes nothing to any device. The file is fully checked first (version, structure, references; at most 50 MB); a file from a newer version is refused. It either replaces everything, after an automatic export to `/data/backups/`, or adds only what is missing. A scan follows.
+- **Restore one device** writes a snapshot back to the device it came from, for example after a factory reset. It is the replacement job of 9.3 with the same device on both sides and without the address step.
+- An automatic export is written to `/data/backups/` before each import and once a day when something changed; the last 7 are kept, without credentials.
+
+### 9.6 Firmware updates (4.6)
+- A page lists each device's version, the available **stable** version, and whether the device updates itself (a `Schedule.List` job that calls `Shelly.Update`). Beta versions, custom files and downgrades are not offered.
+- *Check now* asks the devices: Gen1 `/ota/check`, then `/ota`; Gen2/3 `Shelly.CheckForUpdate`. The devices need internet access; one that has none is listed as "could not check". Scans never check by themselves.
+- Selected devices are updated **one at a time**: fresh snapshot → `/ota?update=true` or `Shelly.Update {stage: "stable"}` → wait, up to 5 minutes, until the device answers with the new version → inventory → compare its settings with the snapshot and list what the update changed.
+- The job **stops at the first device that fails** or does not come back; the rest are reported as not started. There is no rollback and the preview says so. It also says that every update restarts the device and that its relays go to their power-on state.
+
+### 9.7 Home Assistant app (4.7)
+Home Assistant now calls add-ons *apps*. The repository is public, so it can be added to Home Assistant by its address.
+
+- `repository.yaml` at the root and a folder `shelly-mesh-manager/` with `config.yaml`, `DOCS.md`, `CHANGELOG.md` and the icons. Architectures: `amd64` and `aarch64`, the two still supported.
+- **Image:** a GitHub Actions workflow runs the tests and publishes the image for both architectures when a version tag is pushed. `config.yaml` names it, so that Home Assistant does not have to build the frontend on the user's machine.
+- **Network:** `host_network: true`, which mDNS needs (§3.2), with `ingress: true` and `ingress_port: 0`; the Supervisor picks the port and the app reads it at start.
+- **Access:** in this mode the app answers only `172.30.32.2`, the ingress proxy, and `localhost` for the health check. It has no sign-in of its own, and on the host network the port would otherwise be open to the whole LAN. The entry in the side panel is for administrators only.
+- **Options:** `scan_subnet`, `scan_interval_min` and `http_timeout_s`, mapped to the variables of §3.2. Data stays in `/data`; `backup: cold`, so that Home Assistant's backups never copy a database in use.
+- **Moving over:** export (9.5) from the Docker version, import in Home Assistant. Both can run side by side, but should not write to the same devices at the same time; `DOCS.md` says so.
+- The Docker image and Compose file keep working unchanged.
+
+### 9.8 Data model and API
+```sql
+ALTER TABLE devices ADD COLUMN status TEXT NOT NULL DEFAULT 'active';   -- 'active' | 'replaced'
+ALTER TABLE devices ADD COLUMN replaced_by TEXT;                        -- device id, no foreign key: either may be removed
+ALTER TABLE config_snapshots ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE device_addresses (
+  device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  ip TEXT NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
+  PRIMARY KEY (device_id, ip)
+);
+CREATE TABLE replacements (              -- what a rollback needs after a restart; never a password
+  id TEXT PRIMARY KEY, old_id TEXT NOT NULL, new_id TEXT NOT NULL, started_at TEXT NOT NULL,
+  state TEXT NOT NULL,                   -- 'running' | 'done' | 'partial' | 'failed' | 'rolled_back'
+  snapshot_id TEXT NOT NULL,             -- the new device's pinned snapshot
+  rewrites TEXT NOT NULL                 -- JSON: slot id, old URLs, new URLs
+);
+```
+Existing databases are changed at startup, once per column, checked with `PRAGMA table_info`.
+
+```
+DELETE /api/devices/{id}                → 409 device_online | scan_running | job_running
+GET    /api/devices/{id}/snapshots      → [{id, taken_at, pinned, summary}]          (never the raw config)
+GET    /api/devices/{id}/references     → every action elsewhere that calls this device
+POST   /api/replace/plan                → {old_id, snapshot_id, new_id, address: takeover|keep, mqtt_pass?} → a §8.2 plan with its not-copied list
+POST   /api/replacements/{id}/rollback  → a plan
+POST   /api/restore/plan                → {device_id, snapshot_id} → a plan
+GET    /api/links/repairs               → {broken[], suspicious[], unknown[]}
+POST   /api/links/plan                  → {repairs: [{url_id, target_device_id}]} → a plan
+GET    /api/backup?credentials=0|1      → the file
+POST   /api/backup/import?mode=replace|merge
+GET    /api/firmware                    → the last known state;  POST /api/firmware/check
+POST   /api/firmware/plan               → {device_ids}  → a plan
+```
+Every plan is applied by `POST /api/config/apply` and followed by `GET /api/config/jobs/{id}`, as in §8.2.
+
+**Demo mode** gains two fixtures (extends §3.8): an offline Gen1 2.5 with a full snapshot that two other devices call, and a new, unnamed Plus 2PM. Remove, replace (both address choices), repair, export and import, and a simulated firmware update all work there without any network.
+
+### 9.9 To check on hardware before building
+The documentation leaves these open. Each is answered on a test device first, and the answer is written here.
+1. Gen1 `/settings/sta` and Gen2/3 `Wifi.SetConfig`: does a change of only the address keep the stored Wi-Fi password? If not, taking over an address is dropped for that generation, because the app never handles the Wi-Fi password.
+2. How long each generation takes to answer at its new address, and what the write itself returns when the connection drops.
+3. Gen1: which `/settings` fields can be written back one to one (rollers and lights above all).
+4. Whether a Gen2/3 update that fails is visible in `Sys.GetStatus`.
+5. JSON sent to a Gen2/3 device must be plain UTF-8. The firmware does not decode `\uXXXX`: a name arrives damaged (#76), and a longer `Script.PutCode` is refused. **Answered 2026-12-27** on `.143`.
+6. How the Home Assistant app reads its ingress port and options from the start script of an image without Home Assistant's own base.
+
+### 9.10 Definition of done — Phase 4
+**4.1 Remove, snapshots**
+- [x] An offline device is removed with everything the app stored about it; `audit_log` is kept, the actions that called it turn red, and an online device is refused.
+- [x] A snapshot of a Gen2/3 device holds its schedules, script code and stored values; three scans of an untouched network add no snapshot; a 40-device scan stays under 30 s.
+
+**4.2 Replace, same family**
+- [ ] Table-driven test: each row of the transfer table, written to a device and read back, gives the value in the snapshot; a field the table does not know is reported.
+- [ ] On real hardware, with the old device unplugged: `.31` (Gen2 2PM) is replaced by `.143` (Gen3 2PM), once with the address taken over and once with URLs rewritten. The devices that called it work without a change by hand; then everything is rolled back.
+- [ ] A replacement that fails on the new device has not touched any other device; running it again completes it.
+- [ ] A rollback works after the app was restarted.
+- [ ] An address that something answers at is never taken over.
+
+**4.3 Replace, Gen1 → Gen2/3**
+- [ ] Every row of the event table is covered by a test, and whatever is not translated is listed.
+- [ ] On real hardware: `.41` (Gen1 2.5) is replaced by `.143`, then rolled back.
+
+**4.4 Repair**
+- [ ] A device that changed its address gets the right proposal for every action that calls it; nothing is written before the user confirms.
+- [ ] An address that now belongs to another device is reported as suspicious, with nothing preselected.
+
+**4.5 Backup**
+- [ ] Export, import into an empty app, export again: both files hold the same data. Without the option, no credential is in the file. A damaged file changes nothing.
+- [ ] A factory-reset test device gets its settings, actions and schedules back from a snapshot.
+
+**4.6 Firmware**
+- [ ] On real hardware: `.143` is updated to the current stable version and keeps its settings, or the report names what changed.
+- [ ] A device that does not come back stops the job; the ones after it are not touched.
+
+**4.7 Home Assistant**
+- [ ] Installed from the repository's address, the app opens in the side panel, finds devices by mDNS and keeps its data across an update.
+- [ ] A request to its port from another machine on the LAN is refused.
+
+**All steps**
+- [ ] Every flow works in demo mode.
+- [ ] No password (device, MQTT, Wi-Fi) appears in a log, `audit_log`, `replacements` or an API response; an export holds device credentials only when asked.
+
 ## Non-goals (v1)
-MQTT edges · drag-to-draw edge creation · Pro/Wave/BLU devices · multi-user auth for the UI · HA add-on packaging (until Phase 4).
+MQTT edges · drag-to-draw edge creation · Pro/Wave/BLU devices · multi-user auth for the UI · joining devices to the Wi-Fi · beta or custom firmware.
