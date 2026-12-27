@@ -270,7 +270,7 @@ Toolbar: two scan buttons with progress — *Full Scan* (`scope=full`) and *Scan
 - `shellyplus2pm-garage` (Gen3, cover profile): hook `input.toggle_on`, **disabled**, URL to `Cover.Open` of itself → hidden by default, dashed self-loop when "Show inactive" is on; plus one `unparsed` URL (`/status`) to `shellyplus1-hall`.
 - External node "Home Assistant" with the webhook port.
 
-§9.8 adds devices for the Phase 4 flows: `shelly25-entrance` (Gen1, offline), which two of the devices above also call.
+§9.8 adds devices for the Phase 4 flows: `shelly25-entrance` (Gen1, offline), which two of the devices above also call, and `shellyplus2pm-new` (Gen2, no name, no actions), something to replace with.
 
 This fixture exercises every node type, every edge status, both port-visibility rules, self-loop rendering, and all label formats.
 
@@ -509,7 +509,7 @@ Amends §6 where stated. The app cannot join a new device to the Wi-Fi: the user
 | Gen1 action | Gen2/3 event | Needs |
 |---|---|---|
 | `btn_on_url` / `btn_off_url` | `input.toggle_on` / `input.toggle_off` | input type `switch` |
-| `shortpush_url`, `longpush_url`, `double_shortpush_url`, `triple_shortpush_url` | `input.button_push`, `_longpush`, `_double_push`, `_triple_push` | input type `button` |
+| `shortpush_url`, `longpush_url`, `double_shortpush_url`, `triple_shortpush_url` | `input.button_push`, `_longpush`, `_doublepush`, `_triplepush` | input type `button` |
 | `out_on_url` / `out_off_url` | `switch.on` / `switch.off` | relay mode |
 | `roller_open_url`, `roller_close_url`, `roller_stop_url` | `cover.open`, `cover.closed`, `cover.stopped` | cover profile |
 | `shortpush_longpush_url`, `longpush_shortpush_url`, and any other | — | listed as not translatable |
@@ -579,8 +579,11 @@ CREATE TABLE replacements (              -- what a rollback needs after a restar
   id TEXT PRIMARY KEY, old_id TEXT NOT NULL, new_id TEXT NOT NULL, started_at TEXT NOT NULL,
   state TEXT NOT NULL,                   -- 'running' | 'done' | 'partial' | 'failed' | 'rolled_back'
   snapshot_id TEXT NOT NULL,             -- the new device's pinned snapshot
-  rewrites TEXT NOT NULL                 -- JSON: slot id, old URLs, new URLs
+  address TEXT NOT NULL,                 -- 'takeover' | 'keep'
+  old_ip TEXT, new_ip TEXT,              -- the addresses the URLs were changed between
+  rewrites TEXT NOT NULL                 -- JSON: device id, slot id, old URLs, new URLs; a password in a URL is hidden
 );
+ALTER TABLE scan_runs ADD COLUMN notices TEXT;                          -- JSON: "X was replaced, but it answered: it is back"
 ```
 Existing databases are changed at startup, once per column, checked with `PRAGMA table_info`.
 
@@ -588,7 +591,10 @@ Existing databases are changed at startup, once per column, checked with `PRAGMA
 DELETE /api/devices/{id}                → 409 device_online | scan_running | job_running
 GET    /api/devices/{id}/snapshots      → [{id, taken_at, pinned, summary}]          (never the raw config)
 GET    /api/devices/{id}/references     → every action elsewhere that calls this device
-POST   /api/replace/plan                → {old_id, snapshot_id, new_id, address: takeover|keep, mqtt_pass?} → a §8.2 plan with its not-copied list
+POST   /api/replace/plan                → {old_id, snapshot_id, new_id, address: takeover|keep, mqtt_pass?, accept?[]} → a §8.2 plan with its not-copied list;
+                                          `accept` names changes to leave out after a device refused them
+GET    /api/replacements                → earlier replacements and whether each can be rolled back
+GET    /api/graph?replaced=1            → the graph with replaced devices
 POST   /api/replacements/{id}/rollback  → a plan
 POST   /api/restore/plan                → {device_id, snapshot_id} → a plan
 GET    /api/links/repairs               → {broken[], suspicious[], unknown[]}
@@ -604,9 +610,9 @@ Every plan is applied by `POST /api/config/apply` and followed by `GET /api/conf
 
 ### 9.9 To check on hardware before building
 The documentation leaves these open. Each is answered on a test device first, and the answer is written here.
-1. Gen1 `/settings/sta` and Gen2/3 `Wifi.SetConfig`: does a change of only the address keep the stored Wi-Fi password? If not, taking over an address is dropped for that generation, because the app never handles the Wi-Fi password.
-2. How long each generation takes to answer at its new address, and what the write itself returns when the connection drops.
-3. Gen1: which `/settings` fields can be written back one to one (rollers and lights above all).
+1. Gen1 `/settings/sta` and Gen2/3 `Wifi.SetConfig`: does a change of only the address keep the stored Wi-Fi password? If not, taking over an address is dropped for that generation, because the app never handles the Wi-Fi password. **Answered 2026-12-27: yes, on both** (`.41`, fw 1.14; `.143`, fw 1.4.99), so both generations can take over an address.
+2. How long each generation takes to answer at its new address, and what the write itself returns when the connection drops. **Answered 2026-12-27:** the write is answered normally, at the old address, in under 0.4 s. The new address answers after 1–2 s on Gen1 and 4–8 s on Gen3, without a restart, and the old one goes silent.
+3. Gen1: which `/settings` fields can be written back one to one (rollers and lights above all). **Answered 2026-12-27** for relays, rollers and device settings on a 2.5: all rows of the table, with the exceptions listed in `docs/PHASE4-HARDWARE.md`. No Gen1 light, plug or energy meter was tested; their names come from the documentation, and a field that does not stick is reported by the read-back.
 4. Whether a Gen2/3 update that fails is visible in `Sys.GetStatus`.
 5. JSON sent to a Gen2/3 device must be plain UTF-8. The firmware does not decode `\uXXXX`: a name arrives damaged (#76), and a longer `Script.PutCode` is refused. **Answered 2026-12-27** on `.143`.
 6. How the Home Assistant app reads its ingress port and options from the start script of an image without Home Assistant's own base.
@@ -617,11 +623,11 @@ The documentation leaves these open. Each is answered on a test device first, an
 - [x] A snapshot of a Gen2/3 device holds its schedules, script code and stored values; three scans of an untouched network add no snapshot; a 40-device scan stays under 30 s.
 
 **4.2 Replace, same family**
-- [ ] Table-driven test: each row of the transfer table, written to a device and read back, gives the value in the snapshot; a field the table does not know is reported.
+- [x] Table-driven test: each row of the transfer table, written to a device and read back, gives the value in the snapshot; a field the table does not know is reported.
 - [ ] On real hardware, with the old device unplugged: `.31` (Gen2 2PM) is replaced by `.143` (Gen3 2PM), once with the address taken over and once with URLs rewritten. The devices that called it work without a change by hand; then everything is rolled back.
-- [ ] A replacement that fails on the new device has not touched any other device; running it again completes it.
-- [ ] A rollback works after the app was restarted.
-- [ ] An address that something answers at is never taken over.
+- [x] A replacement that fails on the new device has not touched any other device; running it again completes it.
+- [x] A rollback works after the app was restarted.
+- [x] An address that something answers at is never taken over.
 
 **4.3 Replace, Gen1 → Gen2/3**
 - [ ] Every row of the event table is covered by a test, and whatever is not translated is listed.

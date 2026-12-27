@@ -104,6 +104,28 @@ password and saved configurations. The dialog first lists every action on other 
 those stay as they are and show as red edges. Nothing is sent to any device, and a removed device that comes
 back is found again by a full scan.
 
+## Replacing a device
+
+*Replace device* moves the configuration of a device to the one that takes its place: Gen1 to Gen1, or Gen2/3 to
+Gen2/3 (Gen1 to Gen2/3 comes next). The old device may be dead, because its last saved configuration is used.
+Put the new one on the Wi-Fi with Shelly's own app first, then run a full scan.
+
+1. **Devices** — the old one and the new one. A different saved configuration can be chosen by date.
+2. **Address** — the new device either takes over the old one's fixed address, so that nothing else has to
+   change, or keeps its own, and then every Shelly action that calls the old address is changed. An address that
+   something still answers at is never taken.
+3. **Preview** — every change on every device, what is *not* copied and why, and what is left for you to do.
+   Nothing has been written yet.
+4. **Result** — each value is read back from the device. If anything fails on the new device, no other device is
+   touched; *Try again* continues where it stopped, *Try again without what failed* accepts the gap.
+
+*Roll back…* puts the new device and the changed actions back as they were. It stays available after a restart of
+the app, in the list of earlier replacements. The old device keeps its history and is hidden from the graph
+unless *Show replaced devices* is on.
+
+Never copied: passwords (device, Wi-Fi, PIN; the MQTT password can be typed in), firmware and roller calibration.
+Home Assistant keeps its own references to the old address, which this app cannot see.
+
 ## How the graph is built
 
 - **Nodes** — one per discovered device; plus one external node per non-Shelly URL
@@ -194,13 +216,25 @@ Each channel in `GET /api/devices` carries the commands the builder can emit for
 it, with their parameters, so the form can only offer what the generator
 supports.
 
+Replacing a device (each plan is applied with `POST /api/config/apply`):
+
+```
+GET  /api/devices/{id}/snapshots      → saved configurations: date and what differs, never the content
+POST /api/replace/plan                → a plan; body {old_id, new_id, snapshot_id?, address: takeover|keep, mqtt_pass?, accept?}
+GET  /api/replacements                → earlier replacements
+POST /api/replacements/{id}/rollback  → a plan that undoes one
+GET  /api/graph?replaced=1            → the graph with replaced devices
+```
+
 ## Repository layout
 
 ```
 backend/app/   main.py, config.py, db.py, models.py,
                discovery/ (mdns.py, range_scan.py), adapters/ (base.py, gen1.py, gen2.py),
-               resolver.py, graph.py, api.py, demo_fixtures.py
+               resolver.py, graph.py, api.py, demo_fixtures.py, demo_lan.py,
+               slots.py, catalogue.py, bulk.py, transfer.py, replace.py
 frontend/src/  api.ts, graph/ (GraphView.tsx, nodeRenderer.ts, styles.ts),
-               components/ (DeviceDrawer.tsx, EdgePopover.tsx, Toolbar.tsx)
+               components/ (DeviceDrawer.tsx, EdgePopover.tsx, Toolbar.tsx, SlotEditor.tsx,
+               BulkConfig.tsx, ReplaceWizard.tsx, changes.tsx)
 Dockerfile · docker-compose.yml · Makefile · README.md
 ```
