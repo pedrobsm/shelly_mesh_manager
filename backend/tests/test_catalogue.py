@@ -143,7 +143,7 @@ def test_what_a_device_cannot_do_is_named():
     assert unsupported(1, "SHSW-25", gen1, "power_on_state", "follow_input") is None
     assert "cannot follow" in unsupported(1, "SHPLG-S", gen1, "power_on_state", "follow_input")
     assert unsupported(1, "SHPLG-S", gen1, "power_on_state", "on") is None
-    del gen2["input:0"]
+    gen2 = {key: value for key, value in gen2.items() if not key.startswith("input:")}
     assert "no input" in unsupported(2, "SNPL", gen2, "power_on_state", "follow_input")
     assert "no such relay" in unsupported(1, "SHSW-25", gen1, "auto_off", 5, 2)
     # A 2.5 in roller mode still lists relays[] it does not have.

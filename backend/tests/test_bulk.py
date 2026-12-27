@@ -185,9 +185,10 @@ def client(tmp_path, monkeypatch, lan):
     monkeypatch.setattr(bulk, "DETECT_WAIT_S", 0.05)
     app.main.app.state.rescanned = []
     with TestClient(app.main.app) as test_client:
-        for _ in range(100):
-            if not test_client.app.state.scans.running and test_client.get("/api/devices").json():
-                break
+        # The boot scan seeds in the background, and a busy machine takes its time.
+        deadline = time.monotonic() + 30
+        while test_client.app.state.scans.running or not test_client.get("/api/devices").json():
+            assert time.monotonic() < deadline, "the boot scan did not finish"
             time.sleep(0.02)
         yield test_client
 

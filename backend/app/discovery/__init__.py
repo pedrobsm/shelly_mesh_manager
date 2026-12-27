@@ -148,6 +148,12 @@ async def reassign_device_id(db: Database, stale_id: str, keeper_id: str) -> boo
     await db.execute(
         "UPDATE config_snapshots SET device_id = ? WHERE device_id = ?", (keeper_id, stale_id)
     )
+    await db.execute(
+        "UPDATE devices SET status = ?, replaced_by = ? WHERE id = ? AND ? = 'replaced'",
+        (stale["status"], stale["replaced_by"], keeper_id, stale["status"]),
+    )
+    for table, column in (("devices", "replaced_by"), ("replacements", "old_id"), ("replacements", "new_id")):
+        await db.execute(f"UPDATE {table} SET {column} = ? WHERE {column} = ?", (keeper_id, stale_id))
     kept_credentials = await db.fetchone(
         "SELECT 1 AS present FROM credentials WHERE device_id = ?", (keeper_id,)
     )
@@ -296,8 +302,13 @@ async def upsert_device(
     profile: str | None,
     auth_required: bool,
     raw_info: dict[str, Any] | None,
+    complete: bool = False,
 ) -> None:
-    """Upsert by device id — the IP may change, the id may not (SPEC §3.4.6)."""
+    """Upsert by device id — the IP may change, the id may not (SPEC §3.4.6).
+
+    Only a `complete` inventory can tell a device without a name from one that
+    did not say.
+    """
     timestamp = now_iso()
     # Another record holding this IP is either the same device under a stale id —
     # merge into this one (#27) — or a different device that took the address,
@@ -320,10 +331,11 @@ async def upsert_device(
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           ip = excluded.ip, gen = excluded.gen, model = excluded.model,
-          name = COALESCE(excluded.name, devices.name),
+          name = CASE WHEN ? THEN excluded.name ELSE COALESCE(excluded.name, devices.name) END,
           fw_version = COALESCE(excluded.fw_version, devices.fw_version),
           profile = COALESCE(excluded.profile, devices.profile),
           auth_required = excluded.auth_required, online = 1,
+          status = 'active', replaced_by = NULL,
           last_seen = excluded.last_seen,
           raw_info = COALESCE(excluded.raw_info, devices.raw_info)
         """,
@@ -339,6 +351,7 @@ async def upsert_device(
             timestamp,
             timestamp,
             json.dumps(raw_info or {}),
+            int(complete),
         ),
     )
 
@@ -356,6 +369,7 @@ async def store_inventory(db: Database, inv: DeviceInventory) -> None:
         profile=inv.profile,
         auth_required=inv.auth_required,
         raw_info=inv.raw_info,
+        complete=True,
     )
     await db.execute("DELETE FROM channels WHERE device_id = ?", (inv.id,))
     await db.executemany(
@@ -541,11 +555,11 @@ async def discover(settings: Settings, known: Iterable[str] = ()) -> list[str]:
 
 
 async def known_addresses(db: Database) -> list[str]:
-    """The addresses of devices already in the inventory, placeholders aside."""
+    """The addresses to look at: not placeholders, nor devices that were replaced."""
     rows = await db.fetchall(
         """
         SELECT ip FROM devices
-        WHERE ip NOT LIKE 'unassigned:%' AND ip NOT LIKE 'migrating:%'
+        WHERE status = 'active' AND ip NOT LIKE 'unassigned:%' AND ip NOT LIKE 'migrating:%'
         ORDER BY ip
         """
     )
@@ -574,7 +588,9 @@ async def run_scan(
         )
 
     errors: list[str] = []
+    notices: list[str] = []
     device_ids: list[str] = []
+    replaced = await db.fetchall("SELECT id, name FROM devices WHERE status = 'replaced'")
     try:
         if settings.demo_mode:
             from ..demo_fixtures import seed_demo
@@ -617,6 +633,11 @@ async def run_scan(
             else:
                 await db.execute("UPDATE devices SET online = 0")
 
+        for row in replaced:
+            if row["id"] in device_ids:
+                # upsert_device() already made it a normal device again.
+                notices.append(f"{row['name'] or row['id']} was replaced, but it answered: it is back")
+                log.info("%s answered again; no longer marked as replaced", row["id"])
         await rebuild_edges(db)
         status = "done"
     except Exception as exc:  # pragma: no cover - defensive; a scan never crashes the app
@@ -625,8 +646,8 @@ async def run_scan(
         status = "error"
 
     await db.execute(
-        "UPDATE scan_runs SET ended_at = ?, found = ?, errors = ? WHERE id = ?",
-        (now_iso(), len(device_ids), json.dumps(errors), scan_id),
+        "UPDATE scan_runs SET ended_at = ?, found = ?, errors = ?, notices = ? WHERE id = ?",
+        (now_iso(), len(device_ids), json.dumps(errors), json.dumps(notices), scan_id),
     )
     return {"scan_id": scan_id, "status": status, "found": len(device_ids), "errors": errors}
 

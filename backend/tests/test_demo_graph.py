@@ -43,6 +43,7 @@ def test_all_fixture_devices_present(graph):
         "shelly1pm-porch",
         "shellyplus2pm-garage",
         "shelly25-entrance",
+        "shellyplus2pm-new",
     }
     assert [n.id for n in graph.nodes if n.online is False and n.type == "shelly"] == [
         "shelly25-entrance"

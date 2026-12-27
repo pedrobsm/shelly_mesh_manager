@@ -120,7 +120,7 @@ function headerSvg(node: GraphNode, width: number, options: RenderOptions): stri
     parts.push(...badges);
     // The line is truncated to the card, so 'offline' takes the model's place
     // rather than the end, where it was cut off.
-    const subtitle = [online ? node.model : 'offline', node.ip].filter(Boolean).join(' · ');
+    const subtitle = [node.replaced ? 'replaced' : online ? node.model : 'offline', node.ip?.includes(':') ? null : node.ip].filter(Boolean).join(' · ');
     parts.push(
       `<text x="16" y="38" font-size="10.5" fill="#64748b">${escapeXml(truncate(subtitle, Math.floor((width - 30) / 5.6)))}</text>`,
     );

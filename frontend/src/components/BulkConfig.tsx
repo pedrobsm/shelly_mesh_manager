@@ -2,9 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   ConfigCatalogue,
-  ConfigChange,
   ConfigJob,
-  ConfigJobDevice,
   ConfigPlan,
   ConfigSetting,
   ConfigTarget,
@@ -12,6 +10,7 @@ import type {
   Device,
 } from '../api';
 import { api } from '../api';
+import { OPTION_LABELS, RESULT_LABELS, STATE_LABELS, STATE_TAGS, followJob, nameOf, show } from './changes';
 
 type Props = {
   open: boolean;
@@ -29,57 +28,12 @@ const STEPS: [Step, string][] = [
   ['preview', '3. Preview'],
   ['result', '4. Result'],
 ];
-const POLL_MS = 600;
 
 const GROUPS: [string, string][] = [
   ['relays', 'Relays'],
   ['location', 'Time zone and location'],
   ['mqtt', 'MQTT'],
 ];
-
-const OPTION_LABELS: Record<string, string> = {
-  off: 'Off',
-  on: 'On',
-  restore_last: 'Restore last state',
-  follow_input: 'Follow the input',
-};
-
-const RESULT_LABELS: Record<ConfigChange['result'], string> = {
-  pending: 'waiting',
-  verified: 'done',
-  sent: 'sent, cannot be checked',
-  failed: 'failed',
-  not_written: 'not written',
-  unknown: 'unknown',
-};
-
-const STATE_LABELS: Record<ConfigJobDevice['state'], string> = {
-  pending: 'waiting',
-  running: 'working…',
-  ok: 'done',
-  partial: 'partly done',
-  failed: 'failed',
-  skipped: 'nothing to do',
-};
-
-const STATE_TAGS: Record<ConfigJobDevice['state'], string> = {
-  pending: 'disabled',
-  running: 'running',
-  ok: 'ok',
-  partial: 'partial',
-  failed: 'failed',
-  skipped: 'disabled',
-};
-
-function show(change: ConfigChange, value: ConfigValue): string {
-  if (change.key === 'auto_on' || change.key === 'auto_off') return value ? `${value} s` : 'off';
-  if (value === null || value === '') return '(none)';
-  if (typeof value === 'boolean') return value ? 'yes' : 'no';
-  return OPTION_LABELS[String(value)] ?? String(value);
-}
-
-const nameOf = (device: { name: string | null; device_id?: string; id?: string }) =>
-  device.name || device.device_id || device.id || '';
 
 export default function BulkConfig({ open, devices, demo, onClose, onApplied }: Props) {
   const [catalogue, setCatalogue] = useState<ConfigCatalogue | null>(null);
@@ -193,22 +147,13 @@ export default function BulkConfig({ open, devices, demo, onClose, onApplied }: 
 
   // --- step 3 → apply, step 4 → follow the job -----------------------------------
 
-  const follow = async (jobId: string) => {
-    for (;;) {
-      const state = await api.configJob(jobId);
-      setJob(state);
-      if (state.status === 'done') return;
-      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-  };
-
   const apply = () =>
     run(async () => {
       if (!plan) return;
       const { job_id: jobId } = await api.configApply(plan.plan_id, restart);
       setJob(null);
       setStep('result');
-      await follow(jobId);
+      await followJob(jobId, setJob);
       onApplied();
     });
 

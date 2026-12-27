@@ -7,6 +7,7 @@ import DeviceDrawer from './components/DeviceDrawer';
 import SlotEditor from './components/SlotEditor';
 import EdgePopover from './components/EdgePopover';
 import BulkConfig from './components/BulkConfig';
+import ReplaceWizard from './components/ReplaceWizard';
 import Toolbar from './components/Toolbar';
 
 const EMPTY_GRAPH: Graph = { nodes: [], edges: [] };
@@ -17,6 +18,7 @@ const OPTIONS_KEY = 'shelly-mesh-manager.view-options';
 const DEFAULT_OPTIONS: ViewOptions = {
   showInactive: false,
   showExternal: true,
+  showReplaced: false,
   search: '',
   routing: 'direct',
   labels: 'always',
@@ -43,6 +45,9 @@ export default function App() {
   const [selectedEdge, setSelectedEdge] = useState<GraphEdge | null>(null);
   const [editingSlot, setEditingSlot] = useState<string | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [replaceOpen, setReplaceOpen] = useState(false);
+  // The device the wizard starts from when it is opened from its drawer.
+  const [replacing, setReplacing] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [relayoutToken, setRelayoutToken] = useState(0);
@@ -56,11 +61,12 @@ export default function App() {
     }
   }, [options]);
 
+  const { showReplaced } = options;
   const refresh = useCallback(async () => {
-    const [nextGraph, deviceList] = await Promise.all([api.graph(), api.devices()]);
+    const [nextGraph, deviceList] = await Promise.all([api.graph(showReplaced), api.devices()]);
     setGraph(nextGraph);
     setDevices(Object.fromEntries(deviceList.map((device) => [device.id, device])));
-  }, []);
+  }, [showReplaced]);
 
   useEffect(() => {
     api
@@ -88,7 +94,8 @@ export default function App() {
         }
         setStatus(
           `${state.status === 'error' ? 'Scan failed' : 'Scan done'} · ${state.found} devices` +
-            (state.errors.length ? ` · ${state.errors.length} errors` : ''),
+            (state.errors.length ? ` · ${state.errors.length} errors` : '') +
+            state.notices.map((notice) => ` · ${notice}`).join(''),
         );
         break;
       }
@@ -100,20 +107,27 @@ export default function App() {
     }
   }, [refresh]);
 
-  const counts = useMemo(
-    () => ({
-      dangling: graph.edges.filter((edge) => edge.status === 'dangling').length,
-      unparsed: graph.edges.filter((edge) => edge.status === 'unparsed').length,
-    }),
-    [graph],
-  );
-
   const nodeIndex = useMemo(
     () => Object.fromEntries(graph.nodes.map((node) => [node.id, node])),
     [graph],
   );
 
-  const deviceCount = graph.nodes.filter((node) => node.type === 'shelly').length;
+  const counts = useMemo(() => {
+    // What a replaced device still says is history, not something to repair.
+    const live = graph.edges.filter((edge) => !nodeIndex[edge.source]?.replaced);
+    return {
+      dangling: live.filter((edge) => edge.status === 'dangling').length,
+      unparsed: live.filter((edge) => edge.status === 'unparsed').length,
+    };
+  }, [graph, nodeIndex]);
+
+  // A replaced device takes part in nothing any more.
+  const active = useMemo(
+    () => Object.fromEntries(Object.entries(devices).filter(([, device]) => device.status === 'active')),
+    [devices],
+  );
+
+  const deviceCount = graph.nodes.filter((node) => node.type === 'shelly' && !node.replaced).length;
 
   return (
     <div className="app">
@@ -125,6 +139,10 @@ export default function App() {
         onOptions={(next) => setOptions((current) => ({ ...current, ...next }))}
         onScan={runScan}
         onBulk={() => setBulkOpen(true)}
+        onReplace={() => {
+          setReplacing(null);
+          setReplaceOpen(true);
+        }}
         onRelayout={() => setRelayoutToken((token) => token + 1)}
         scanning={scanning}
         status={status}
@@ -148,7 +166,7 @@ export default function App() {
         {editingSlot && (
           <SlotEditor
             slotId={editingSlot}
-            devices={devices}
+            devices={active}
             demo={demo}
             showInactive={options.showInactive}
             onShowInactive={() => setOptions((current) => ({ ...current, showInactive: true }))}
@@ -159,6 +177,12 @@ export default function App() {
         {selectedNode && (
           <DeviceDrawer
             node={selectedNode}
+            devices={devices}
+            onReplace={(deviceId) => {
+              setReplacing(deviceId);
+              setReplaceOpen(true);
+              setSelectedNode(null);
+            }}
             onClose={() => setSelectedNode(null)}
             onChanged={() => void refresh()}
             onEditSlot={(slotId) => {
@@ -178,9 +202,17 @@ export default function App() {
         {/* Stays mounted while closed: a running job and its Revert must survive. */}
         <BulkConfig
           open={bulkOpen}
-          devices={devices}
+          devices={active}
           demo={demo}
           onClose={() => setBulkOpen(false)}
+          onApplied={() => void refresh()}
+        />
+        <ReplaceWizard
+          open={replaceOpen}
+          startWith={replacing}
+          devices={devices}
+          demo={demo}
+          onClose={() => setReplaceOpen(false)}
           onApplied={() => void refresh()}
         />
       </main>

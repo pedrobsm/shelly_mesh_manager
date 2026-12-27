@@ -17,6 +17,8 @@ export type LabelMode = 'always' | 'hover';
 export type ViewOptions = {
   showInactive: boolean;
   showExternal: boolean;
+  /** Devices that another one took the place of (SPEC §9.3). */
+  showReplaced: boolean;
   search: string;
   routing: EdgeRouting;
   labels: LabelMode;

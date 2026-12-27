@@ -21,8 +21,11 @@ from .db import init_db
 from .demo_fixtures import seed_demo
 from .discovery import ScanManager, close_unfinished_scans, migrate_device_ids
 from .graph import rebuild_edges
+from .replace import ReplaceManager
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+# httpx logs every URL it calls, and an action URL may carry a password.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("shelly_mesh_manager")
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -56,6 +59,7 @@ async def lifespan(app: FastAPI):
     app.state.settings = settings
     app.state.scans = ScanManager(db, settings)
     app.state.bulk = BulkManager(db, settings, app.state.scans)
+    app.state.replace = ReplaceManager(app.state.bulk)
 
     # Housekeeping before anything reads or writes the inventory: records stored
     # under a stale id are re-keyed (#27, #28) and scans a restart cut short are
@@ -64,6 +68,7 @@ async def lifespan(app: FastAPI):
     if not settings.demo_mode:
         await migrate_device_ids(db)
     await close_unfinished_scans(db)
+    await app.state.replace.close_interrupted()
 
     if settings.demo_mode:
         log.info("DEMO_MODE=true — seeding fixture network, no network I/O")

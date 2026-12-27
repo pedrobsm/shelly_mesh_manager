@@ -18,6 +18,7 @@ export type GraphNode = {
   ip?: string;
   gen?: 1 | 2 | 3;
   online?: boolean;
+  replaced?: boolean;
   inputs: Port[];
   outputs: Port[];
   position?: { x: number; y: number };
@@ -73,6 +74,9 @@ export type Device = {
   online: boolean;
   first_seen: string;
   last_seen: string;
+  /** 'replaced' devices keep their history but are no longer scanned (SPEC §9.3). */
+  status: 'active' | 'replaced';
+  replaced_by: string | null;
   channels: Channel[];
   slots: ActionSlot[];
 };
@@ -217,7 +221,12 @@ export type ConfigDevicePlan = {
   needs_restart: boolean;
 };
 
-export type ConfigPlan = { plan_id: string; devices: ConfigDevicePlan[]; simulated: boolean };
+export type ConfigPlan = {
+  plan_id: string;
+  devices: ConfigDevicePlan[];
+  simulated: boolean;
+  replacement: ReplacementInfo | null;
+};
 
 export type ConfigJobDevice = {
   device_id: string;
@@ -225,6 +234,7 @@ export type ConfigJobDevice = {
   ip: string;
   state: 'pending' | 'running' | 'ok' | 'partial' | 'failed' | 'skipped';
   changes: ConfigChange[];
+  skipped: ConfigSkipped[];
   error: string | null;
   restart_required: boolean;
   restarted: boolean;
@@ -235,6 +245,56 @@ export type ConfigJob = {
   status: 'running' | 'done';
   devices: ConfigJobDevice[];
   simulated: boolean;
+  replacement: ReplacementInfo | null;
+};
+
+// --- Phase 4: replacing a device (SPEC §9.3) ----------------------------------
+
+export type AddressChoice = 'takeover' | 'keep';
+export type ReplacementState = 'running' | 'done' | 'partial' | 'failed' | 'rolled_back';
+
+/** What a plan or job of a replacement says beyond its changes. */
+export type ReplacementInfo = {
+  id: string | null;
+  kind: 'replace' | 'rollback';
+  old_id: string;
+  old_name: string | null;
+  new_id: string;
+  address: AddressChoice;
+  target_ip: string | null;
+  overwrites: boolean;
+  todo: string[];
+  state: ReplacementState | null;
+};
+
+export type ReplaceRequest = {
+  old_id: string;
+  new_id: string;
+  snapshot_id?: string;
+  address: AddressChoice;
+  mqtt_pass?: string;
+  accept?: string[];
+};
+
+export type SnapshotInfo = {
+  id: string;
+  taken_at: string;
+  pinned: boolean;
+  mode: string | null;
+  static_ip: string | null;
+  summary: string[];
+};
+
+export type ReplacementRecord = {
+  id: string;
+  old_id: string;
+  old_name: string | null;
+  new_id: string;
+  new_name: string | null;
+  started_at: string;
+  state: ReplacementState;
+  address: AddressChoice;
+  can_roll_back: boolean;
 };
 
 /** An action on another device that calls this one (SPEC §9.1). */
@@ -264,6 +324,7 @@ export type ScanStatus = {
   status: 'running' | 'done' | 'error';
   found: number;
   errors: string[];
+  notices: string[];
   method: string;
   started_at: string;
   ended_at: string | null;
@@ -293,7 +354,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   health: () => request<Health>('health'),
-  graph: () => request<Graph>('graph'),
+  graph: (replaced = false) => request<Graph>(replaced ? 'graph?replaced=1' : 'graph'),
   devices: () => request<Device[]>('devices'),
   device: (id: string) => request<DeviceDetail>(`devices/${encodeURIComponent(id)}`),
   startScan: (scope: 'full' | 'known' = 'full') =>
@@ -332,6 +393,13 @@ export const api = {
   configJob: (id: string) => request<ConfigJob>(`config/jobs/${encodeURIComponent(id)}`),
   configRevert: (id: string) =>
     request<ConfigPlan>(`config/jobs/${encodeURIComponent(id)}/revert`, { method: 'POST' }),
+  snapshots: (id: string) =>
+    request<SnapshotInfo[]>(`devices/${encodeURIComponent(id)}/snapshots`),
+  replacePlan: (body: ReplaceRequest) =>
+    request<ConfigPlan>('replace/plan', { method: 'POST', body: JSON.stringify(body) }),
+  replacements: () => request<ReplacementRecord[]>('replacements'),
+  replacementRollback: (id: string) =>
+    request<ConfigPlan>(`replacements/${encodeURIComponent(id)}/rollback`, { method: 'POST' }),
   settings: () => request<AppSettings>('settings'),
   saveSettings: (ha_base_url: string | null) =>
     request<AppSettings>('settings', { method: 'PUT', body: JSON.stringify({ ha_base_url }) }),

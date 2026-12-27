@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+from pathlib import Path
 from typing import Iterable
 
 log = logging.getLogger(__name__)
@@ -65,3 +66,43 @@ async def sweep(ips: Iterable[str], timeout_s: float, port: int = HTTP_PORT) -> 
     addresses = list(ips)
     answers = await asyncio.gather(*(check(ip) for ip in addresses))
     return [ip for ip, open_ in zip(addresses, answers) if open_]
+
+
+OCCUPIED_WAIT_S = 12.0
+
+
+def _in_arp_table(ip: str) -> bool:
+    """Whether the kernel holds a hardware address for `ip` (host network only)."""
+    try:
+        lines = Path("/proc/net/arp").read_text().splitlines()[1:]
+    except OSError:
+        return False
+    for line in lines:
+        fields = line.split()
+        if len(fields) > 3 and fields[0] == ip:
+            return bool(int(fields[2], 16) & 0x2) and fields[3] != "00:00:00:00:00:00"
+    return False
+
+
+async def occupied(ip: str, timeout_s: float) -> bool:
+    """Whether anything at all lives at `ip`, not only something with a web page.
+
+    A refused connection is an answer. A host that drops the packet still answers
+    ARP, so its entry in the table counts too; the entry of a device that was just
+    unplugged goes away after a few seconds of asking.
+    """
+    deadline = asyncio.get_running_loop().time() + OCCUPIED_WAIT_S
+    while True:
+        try:
+            _, writer = await asyncio.wait_for(asyncio.open_connection(ip, 80), timeout_s)
+            writer.close()
+            return True
+        except ConnectionError:
+            return True
+        except (OSError, TimeoutError):
+            pass
+        if not _in_arp_table(ip):
+            return False
+        if asyncio.get_running_loop().time() >= deadline:
+            return True
+        await asyncio.sleep(1)

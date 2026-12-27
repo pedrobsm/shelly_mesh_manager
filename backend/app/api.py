@@ -39,16 +39,20 @@ from .models import (
     LayoutEntry,
     Ok,
     ParseRequest,
+    ReplacementRecord,
+    ReplaceRequest,
     RescanResult,
     ScanStarted,
     ScanStatus,
     SlotDetail,
     SlotUpdate,
     SlotUrl,
+    SnapshotInfo,
     UrlParse,
     UrlTestRequest,
     UrlTestResult,
 )
+from .replace import ReplaceManager
 from .slots import SlotWriteError, apply_slot_update, device_lock, revision_of, test_url
 from .resolver import external_label, format_command_label, resolve
 
@@ -69,6 +73,10 @@ def _scans(request: Request) -> ScanManager:
 
 def _bulk(request: Request) -> BulkManager:
     return request.app.state.bulk
+
+
+def _replace(request: Request) -> ReplaceManager:
+    return request.app.state.replace
 
 
 def _refuse_during_job(request: Request) -> None:
@@ -153,6 +161,8 @@ async def _devices(db: Database, device_id: str | None = None) -> list[Device]:
             online=bool(row["online"]),
             first_seen=row["first_seen"],
             last_seen=row["last_seen"],
+            status=row["status"],
+            replaced_by=row["replaced_by"],
             channels=channels_by_device.get(row["id"], []),
             slots=slots_by_device.get(row["id"], []),
         )
@@ -193,6 +203,7 @@ async def scan_status(request: Request, scan_id: str) -> ScanStatus:
         status=status,
         found=row["found"] or 0,
         errors=errors,
+        notices=json.loads(row["notices"] or "[]"),
         method=row["method"],
         started_at=row["started_at"],
         ended_at=row["ended_at"],
@@ -503,8 +514,8 @@ async def put_settings(request: Request, body: AppSettings) -> AppSettings:
 
 
 @router.get("/graph", response_model=Graph)
-async def get_graph(request: Request) -> Graph:
-    return await build_graph(_db(request))
+async def get_graph(request: Request, replaced: bool = False) -> Graph:
+    return await build_graph(_db(request), replaced)
 
 
 @router.put("/layout", response_model=Ok)
@@ -579,5 +590,40 @@ async def config_revert(request: Request, job_id: str) -> ConfigPlan:
     """A new plan that puts back what this job changed; it still has to be applied."""
     try:
         return await _bulk(request).revert(job_id)
+    except BulkError as exc:
+        raise _bulk_failure(exc) from exc
+
+
+# --- Phase 4: replacing a device (SPEC §9.3) -----------------------------------
+
+
+@router.get("/devices/{device_id}/snapshots", response_model=list[SnapshotInfo])
+async def device_snapshots(request: Request, device_id: str) -> list[SnapshotInfo]:
+    """The saved configurations to choose from; never the configuration itself."""
+    try:
+        return await _replace(request).snapshots(device_id)
+    except BulkError as exc:
+        raise _bulk_failure(exc) from exc
+
+
+@router.post("/replace/plan", response_model=ConfigPlan)
+async def replace_plan(request: Request, body: ReplaceRequest) -> ConfigPlan:
+    """Read the new device and everything that calls the old one. Writes nothing."""
+    try:
+        return await _replace(request).plan(body)
+    except BulkError as exc:
+        raise _bulk_failure(exc) from exc
+
+
+@router.get("/replacements", response_model=list[ReplacementRecord])
+async def replacements(request: Request) -> list[ReplacementRecord]:
+    return await _replace(request).history()
+
+
+@router.post("/replacements/{replacement_id}/rollback", response_model=ConfigPlan)
+async def replacement_rollback(request: Request, replacement_id: str) -> ConfigPlan:
+    """A plan that undoes a replacement; it still has to be applied."""
+    try:
+        return await _replace(request).rollback(replacement_id)
     except BulkError as exc:
         raise _bulk_failure(exc) from exc

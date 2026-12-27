@@ -16,7 +16,7 @@ import json
 import logging
 import uuid
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 import httpx
 
@@ -49,6 +49,7 @@ from .models import (
     ConfigPlan,
     ConfigSkipped,
     ConfigTarget,
+    ReplacementInfo,
 )
 from .slots import device_lock, record_attempt
 
@@ -194,6 +195,11 @@ class Batch:
     devices: list[DevicePlan]
     simulated: bool
     status: str = "planned"  # planned | running | done
+    # A replacement (SPEC §9.3) brings its own way of being applied.
+    runner: Callable[[Any, bool], Awaitable[None]] | None = None
+
+    def info(self) -> ReplacementInfo | None:
+        return None
 
 
 # --- talking to a device -------------------------------------------------------
@@ -486,13 +492,17 @@ class BulkManager:
 
             devices = await asyncio.gather(*(one(*item) for item in wanted.items()))
         batch = Batch(str(uuid.uuid4()), list(devices), self.settings.demo_mode)
-        self.plans[batch.id] = batch
-        asyncio.get_running_loop().call_later(PLAN_TTL_S, self.plans.pop, batch.id, None)
+        self.register(batch)
         return ConfigPlan(
             plan_id=batch.id,
             devices=[device.public_plan() for device in batch.devices],
             simulated=batch.simulated,
         )
+
+    def register(self, batch: Batch) -> None:
+        """Keep a plan until it is applied, for half an hour at most."""
+        self.plans[batch.id] = batch
+        asyncio.get_running_loop().call_later(PLAN_TTL_S, self.plans.pop, batch.id, None)
 
     async def _plan_device(
         self, client: httpx.AsyncClient, device_id: str, desired: list[Desired]
@@ -545,6 +555,8 @@ class BulkManager:
     async def _run(self, batch: Batch, restart: bool) -> None:
         semaphore = asyncio.Semaphore(APPLY_CONCURRENCY)
         try:
+            if batch.runner is not None:
+                return await batch.runner(batch, restart)
             async with self._client() as client:
 
                 async def one(plan: DevicePlan) -> None:
@@ -784,6 +796,7 @@ class BulkManager:
             status="running" if batch.status == "running" else "done",
             devices=[device.public_job() for device in batch.devices],
             simulated=batch.simulated,
+            replacement=batch.info(),
         )
 
     async def revert(self, job_id: str) -> ConfigPlan:
@@ -791,6 +804,8 @@ class BulkManager:
         batch = self.job(job_id)
         if batch.status == "running":
             raise BulkError(409, "job_running", "this job is still running")
+        if batch.runner is not None:
+            raise BulkError(409, "use_rollback", "a replacement is undone by its own rollback")
         wanted: dict[str, list[Desired]] = {}
         for device in batch.devices:
             items = []

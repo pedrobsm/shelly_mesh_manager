@@ -398,6 +398,9 @@ async def read_hook(
     return None
 
 
+_COMPONENT_NAMES = {"ble": "BLE", "knx": "KNX", "rgb": "RGB", "rgbw": "RGBW"}
+
+
 async def write_config(
     client: httpx.AsyncClient,
     ip: str,
@@ -427,5 +430,33 @@ async def write_config(
     params: dict[str, Any] = {"config": config}
     if idx:
         params["id"] = int(idx)
-    result = await rpc(client, ip, f"{name.title()}.SetConfig", params, auth)
+    result = await rpc(client, ip, f"{_COMPONENT_NAMES.get(name, name.title())}.SetConfig", params, auth)
     return bool(result.get("restart_required"))
+
+
+CODE_CHUNK = 1000  # characters; the firmware refuses a long request
+
+
+async def write_script(
+    client: httpx.AsyncClient,
+    ip: str,
+    script_id: int | None,
+    name: str,
+    code: str,
+    enable: bool,
+    run: bool,
+    auth: httpx.Auth | None = None,
+) -> int:
+    """Create or overwrite one script; returns its id."""
+    if script_id is None:
+        script_id = (await rpc(client, ip, "Script.Create", {"name": name}, auth))["id"]
+    else:
+        await rpc(client, ip, "Script.Stop", {"id": script_id}, auth)  # no writes while it runs
+    for start in range(0, max(len(code), 1), CODE_CHUNK):
+        params = {"id": script_id, "code": code[start : start + CODE_CHUNK], "append": start > 0}
+        await rpc(client, ip, "Script.PutCode", params, auth)
+    config = {"name": name, "enable": enable}
+    await rpc(client, ip, "Script.SetConfig", {"id": script_id, "config": config}, auth)
+    if run:
+        await rpc(client, ip, "Script.Start", {"id": script_id}, auth)
+    return script_id

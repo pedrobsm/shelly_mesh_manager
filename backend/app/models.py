@@ -25,6 +25,7 @@ class Node(BaseModel):
     ip: str | None = None
     gen: int | None = None
     online: bool | None = None
+    replaced: bool = False
     inputs: list[Port] = Field(default_factory=list)
     outputs: list[Port] = Field(default_factory=list)
     position: dict[str, float] | None = None
@@ -88,6 +89,9 @@ class Device(BaseModel):
     online: bool = True
     first_seen: str
     last_seen: str
+    # 'replaced' devices keep their history but are no longer scanned (SPEC §9.3).
+    status: Literal["active", "replaced"] = "active"
+    replaced_by: str | None = None
     channels: list[Channel] = Field(default_factory=list)
     slots: list[ActionSlot] = Field(default_factory=list)
 
@@ -241,6 +245,7 @@ class ScanStatus(BaseModel):
     status: Literal["running", "done", "error"]
     found: int = 0
     errors: list[str] = Field(default_factory=list)
+    notices: list[str] = Field(default_factory=list)
     method: str
     started_at: str
     ended_at: str | None = None
@@ -337,10 +342,29 @@ class ConfigDevicePlan(BaseModel):
     needs_restart: bool = False
 
 
+class ReplacementInfo(BaseModel):
+    """What a plan or job of a replacement says beyond the changes (SPEC §9.3)."""
+
+    # None until the job has started and there is something to roll back.
+    id: str | None = None
+    kind: Literal["replace", "rollback"]
+    old_id: str
+    old_name: str | None = None
+    new_id: str
+    address: Literal["takeover", "keep"]
+    target_ip: str | None = None
+    # The new device already had a name or an enabled action.
+    overwrites: bool = False
+    # What only the user can do afterwards.
+    todo: list[str] = Field(default_factory=list)
+    state: Literal["running", "done", "partial", "failed", "rolled_back"] | None = None
+
+
 class ConfigPlan(BaseModel):
     plan_id: str
     devices: list[ConfigDevicePlan]
     simulated: bool = False
+    replacement: ReplacementInfo | None = None
 
 
 class ConfigApplyRequest(BaseModel):
@@ -358,6 +382,7 @@ class ConfigJobDevice(BaseModel):
     ip: str
     state: Literal["pending", "running", "ok", "partial", "failed", "skipped"]
     changes: list[ConfigChange] = Field(default_factory=list)
+    skipped: list[ConfigSkipped] = Field(default_factory=list)
     error: str | None = None
     restart_required: bool = False
     restarted: bool = False
@@ -368,3 +393,42 @@ class ConfigJob(BaseModel):
     status: Literal["running", "done"]
     devices: list[ConfigJobDevice]
     simulated: bool = False
+    replacement: ReplacementInfo | None = None
+
+
+# --- Phase 4: replacing a device (SPEC §9.3) -----------------------------------
+
+
+class ReplaceRequest(BaseModel):
+    old_id: str
+    new_id: str
+    # The latest one when absent.
+    snapshot_id: str | None = None
+    address: Literal["takeover", "keep"]
+    mqtt_pass: str | None = Field(default=None, repr=False, max_length=255)
+    # Keys of changes to leave out, after a device refused them.
+    accept: list[str] = Field(default_factory=list)
+
+
+class SnapshotInfo(BaseModel):
+    """A saved configuration, described without showing it."""
+
+    id: str
+    taken_at: str
+    pinned: bool
+    mode: str | None = None
+    static_ip: str | None = None
+    # What is different from the next newer one; empty for the latest.
+    summary: list[str] = Field(default_factory=list)
+
+
+class ReplacementRecord(BaseModel):
+    id: str
+    old_id: str
+    old_name: str | None = None
+    new_id: str
+    new_name: str | None = None
+    started_at: str
+    state: Literal["running", "done", "partial", "failed", "rolled_back"]
+    address: Literal["takeover", "keep"]
+    can_roll_back: bool

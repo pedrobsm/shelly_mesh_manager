@@ -13,8 +13,11 @@ UNKNOWN_PREFIX = "unknown:"
 
 
 async def load_device_refs(db: Database) -> dict[str, DeviceRef]:
-    """Inventoried devices keyed by IP — the resolver's view of the inventory."""
-    devices = await db.fetchall("SELECT id, ip, gen FROM devices")
+    """Inventoried devices keyed by IP — the resolver's view of the inventory.
+
+    A replaced device is gone from its address: a URL that still calls it is broken.
+    """
+    devices = await db.fetchall("SELECT id, ip, gen FROM devices WHERE status = 'active'")
     channels = await db.fetchall("SELECT id, device_id, kind, idx FROM channels")
     by_device: dict[str, dict[tuple[str, int], str]] = {}
     for row in channels:
@@ -89,10 +92,14 @@ def _webhook_id_of(path: str) -> str | None:
     return None
 
 
-async def build_graph(db: Database) -> Graph:
-    """Assemble the frontend graph contract from the inventory + edge cache."""
+async def build_graph(db: Database, replaced: bool = False) -> Graph:
+    """Assemble the frontend graph contract from the inventory + edge cache.
+
+    Devices that were replaced are left out unless asked for (SPEC §9.3 item 8).
+    """
     device_rows = await db.fetchall(
-        "SELECT id, ip, gen, model, name, online FROM devices ORDER BY name, id"
+        f"""SELECT id, ip, gen, model, name, online, status FROM devices
+            {"" if replaced else "WHERE status = 'active'"} ORDER BY name, id"""
     )
     channel_rows = await db.fetchall(
         "SELECT id, device_id, kind, idx, name FROM channels ORDER BY device_id, kind, idx"
@@ -127,6 +134,7 @@ async def build_graph(db: Database) -> Graph:
             ip=row["ip"],
             gen=row["gen"],
             online=bool(row["online"]),
+            replaced=row["status"] == "replaced",
             inputs=[],
             outputs=[],
             position=positions.get(row["id"]),
@@ -171,6 +179,8 @@ async def build_graph(db: Database) -> Graph:
         seen_ports.update(port.id for port in node.outputs)
 
     for row in edge_rows:
+        if row["src_device_id"] not in nodes:
+            continue
         params = json.loads(row["params"]) if row["params"] else None
         target_type = row["target_type"]
         target_id: str

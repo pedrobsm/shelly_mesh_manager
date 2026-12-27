@@ -96,4 +96,4 @@ def test_a_demo_scan_does_not_bring_it_back(client):  # noqa: F811
             break
         client.portal.call(asyncio.sleep, 0.05)
     assert client.get(f"/api/devices/{OFFLINE_ID}").status_code == 404
-    assert len(client.get("/api/devices").json()) == 6
+    assert len(client.get("/api/devices").json()) == 7

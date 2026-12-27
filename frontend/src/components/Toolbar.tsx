@@ -10,6 +10,7 @@ type Props = {
   onScan: (scope: 'full' | 'known') => void;
   onRelayout: () => void;
   onBulk: () => void;
+  onReplace: () => void;
   scanning: boolean;
   status: string | null;
 };
@@ -23,6 +24,7 @@ export default function Toolbar({
   onScan,
   onRelayout,
   onBulk,
+  onReplace,
   scanning,
   status,
 }: Props) {
@@ -60,6 +62,14 @@ export default function Toolbar({
       >
         Bulk settings
       </button>
+      <button
+        className="button"
+        onClick={onReplace}
+        disabled={deviceCount < 2}
+        title="Move the configuration of a device to the one that takes its place"
+      >
+        Replace device
+      </button>
 
       <input
         className="search"
@@ -96,6 +106,14 @@ export default function Toolbar({
           onChange={(event) => onOptions({ showInactive: event.target.checked })}
         />
         Show inactive actions
+      </label>
+      <label className="toggle" title="Devices that another one took the place of">
+        <input
+          type="checkbox"
+          checked={options.showReplaced}
+          onChange={(event) => onOptions({ showReplaced: event.target.checked })}
+        />
+        Show replaced devices
       </label>
       <label className="toggle" title="Show command labels only while the pointer is on an edge">
         <input
