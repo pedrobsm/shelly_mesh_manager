@@ -183,6 +183,38 @@ async def test_a_device_without_scripts_has_none(db):
 
 
 @pytest.mark.asyncio
+async def test_a_device_that_cannot_list_its_events_is_still_read():
+    """Firmware 2.1.1 fails on its own list (#82); the usual events are offered instead."""
+    config = {"sys": {}, "switch:0": {"id": 0}, "input:0": {"id": 0}, "script:1": {"id": 1}}
+
+    def answer(listed: dict | None):
+        def handle(request: httpx.Request) -> httpx.Response:
+            call = json.loads(request.content)
+            result = {
+                "Shelly.GetDeviceInfo": {"id": "shelly1pmg3-x", "gen": 3, "ver": "2.1.1"},
+                "Shelly.GetConfig": config,
+                "Webhook.ListSupported": listed,
+                "Webhook.List": {"hooks": [{"id": 1, "cid": 0, "enable": True, "event": "switch.on",
+                                            "urls": ["http://192.168.1.9/relay/0?turn=on"]}]},
+                "Webhook.Create": {"id": 7},
+            }.get(call["method"], {})
+            body = {"result": result} if result is not None else {
+                "error": {"code": -113, "message": "Internal error: Response bigger than 2000!!"}}
+            return httpx.Response(200, json={"id": call["id"], **body})
+        return httpx.AsyncClient(transport=httpx.MockTransport(handle))
+
+    names = ["switch.on", "switch.off", "input.toggle_on", "input.toggle_off", "input.button_push",
+             "input.button_longpush", "input.button_doublepush", "input.button_triplepush"]
+    probe = ProbeResult(ip=IP, gen=3, info={})
+    async with answer(None) as broken, answer({"types": {name: {} for name in names}}) as working:
+        inventory = await gen2.inventory(broken, probe)
+        assert inventory.slots == (await gen2.inventory(working, probe)).slots
+        assert len(inventory.slots) == 8 and [c.kind for c in inventory.channels] == ["relay"]
+        assert inventory.config["supported"] == {}  # unknown, not guessed
+        assert await gen2.create_hook(broken, IP, 0, "switch.off", True, ["http://x/"]) == 7
+
+
+@pytest.mark.asyncio
 async def test_a_failed_read_does_not_look_like_a_deleted_script(db):
     device = FakeGen2()
     await store_inventory(db, await device.inventory())

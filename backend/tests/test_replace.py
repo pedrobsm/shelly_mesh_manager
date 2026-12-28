@@ -630,3 +630,11 @@ def test_the_same_family_survives_a_motor_that_turns_round(client, net):  # noqa
     job = apply(client, planned(client, old=GARAGE, new=NEW))
     assert job["replacement"]["state"] == "done", job
     assert net.devices[NEW_IP].config["cover:0"]["invert_directions"] is True and len(net.devices[NEW_IP].hooks) == 2
+
+
+def test_a_new_device_that_cannot_list_its_events(client, net):  # noqa: F811
+    """The list is unknown (#82), so nothing is refused beforehand; the device decides."""
+    net.devices[NEW_IP].supported = None
+    job = apply(client, planned(client, old=OFFLINE_ID))
+    assert job["replacement"]["state"] == "done" and results(job) == {"verified"}, job
+    assert net.devices[NEW_IP].hooks[0]["event"] == "input.toggle_on"

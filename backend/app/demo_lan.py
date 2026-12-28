@@ -216,7 +216,7 @@ class SimulatedLan(httpx.AsyncBaseTransport):
             "Shelly.GetConfig": lambda: device.config,
             "Shelly.ListProfiles": lambda: {"profiles": self._profiles(device)},
             "Webhook.List": lambda: {"hooks": device.hooks},
-            "Webhook.ListSupported": lambda: device.supported,
+            "Webhook.ListSupported": lambda: self._supported(device),
             "Schedule.List": lambda: {"jobs": device.schedules},
             "Script.List": lambda: {"scripts": [{k: v for k, v in s.items() if k != "code"} for s in device.scripts]},
             "KVS.GetMany": lambda: {"items": {key: {"value": value} for key, value in device.kvs.items()}},
@@ -303,6 +303,12 @@ class SimulatedLan(httpx.AsyncBaseTransport):
         new = next(n for n in range(1, 99) if n not in {item["id"] for item in items})
         items.append({"id": new, **values})
         return new
+
+    @staticmethod
+    def _supported(device: FakeShelly) -> Any:
+        if device.supported is None:  # firmware 2.1.1 with a long list (#82)
+            raise RpcFailure(-113, "Internal error: Response bigger than 2000!!")
+        return device.supported
 
     def _do_webhook_create(self, device: FakeShelly, params: dict[str, Any]) -> Any:
         known = gen2.supported_events(device.supported)

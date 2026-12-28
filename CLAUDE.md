@@ -16,7 +16,7 @@ on 2026-12-24, all eight Definition-of-Done items pass (#48–#55), hardware res
 `docs/PHASE3-HARDWARE.md`. **Phase 4 (SPEC §9) was approved by the user on
 2026-12-27** and is built in seven steps, one pull request each. Step 4.1 (remove a device, complete
 snapshots; #57, #58, #76) is merged. Step 4.2 (replace a device by one of the same family; #59–#63) is merged (PR #80).
-Step 4.3 (Gen1 → Gen2/3; #64, #65, and #78) is built and passed on hardware. Next: 4.4, repair broken links.
+Step 4.3 (Gen1 → Gen2/3; #64, #65, and #78) is merged (PR #81). Next: 4.4, repair broken links.
 
 ### Layout
 ```
@@ -88,6 +88,8 @@ Dockerfile · docker-compose.yml · Makefile · README.md
   Plus/Gen3 device gets added (#33). Writing one calls `Webhook.Create` and the slot is re-keyed
   to `…:hook:{id}` with the id the device chose, so use `gen2.hook_id_of()` rather than parsing
   the slot id by hand.
+- `Webhook.ListSupported` may fail on firmware 2.x ("Response bigger than 2000", #82). `gen2.read_supported()` then gives
+  `{}`, which means *unknown* and refuses nothing; inventory offers `usual_events()`. Never let it cost the inventory.
 - Gen1 action writes hand-build their query string (`gen1.action_query()`): the `urls[]` brackets
   must reach the firmware literally. A normal query builder percent-encodes the parameter *name*
   to `urls%5B%5D`, which the firmware answers 200 to while applying only `enabled` — so a slot
@@ -241,8 +243,8 @@ order of SPEC §9.10: #57–#58 step 4.1, #59–#63 4.2, #64–#65 4.3, #66–#6
 - [x] **DoD #4** — validated 2026-10-27 on Gen1 and Gen3: lock, credential entry, and removing
       the password then re-scanning all work. The one defect found (rejected credentials hid the
       form) is fixed.
-- [x] **Gen3 discovery (#2)** — Gen3 relays found by mDNS and by range scan. `192.168.33.175` no longer
-      exists; the Gen3 on the LAN is now `192.168.33.143` (`S3SW-002P16EU`). Gen3 RGBW and cover: no device.
+- [x] **Gen3 discovery (#2)** — Gen3 relays found by mDNS and by range scan. The test Gen3 is
+      `192.168.33.143` (`S3SW-002P16EU`); `.175` (`S3SW-001P16EU`) is back since 2026-12-28, with firmware 2.1.1 (#82). Gen3 RGBW and cover: no device.
 - [x] **40-device scan timing (#6)** — 11.9 s with 40 simulated devices; the real /24 went from 56 s to 11 s.
 - [x] **Credentials follow-up (#4)** — passed 2026-12-22 on `.41` (Gen1) and `.143` (Gen3).
 - [x] **File-or-fix from the 2026-10-27 pass:** #27–#30 fixed in PR #32, closed 2026-12-18.
