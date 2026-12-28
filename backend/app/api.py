@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 from typing import Literal
 
-from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi import APIRouter, Body, HTTPException, Request, Response
 
 from . import __version__
 from .adapters.base import channel_label, slot_label
 from .generator import UnsupportedCommand, build_url, supported_commands
+from .backup import MAX_BYTES, BackupManager
 from .bulk import BulkError, BulkManager
 from .catalogue import SETTINGS, timezones
 from .config import Settings
@@ -20,6 +21,7 @@ from .models import (
     ActionSlot,
     ActionUrl,
     AppSettings,
+    BackupImported,
     BuildRequest,
     BuiltUrlResponse,
     Channel,
@@ -45,6 +47,7 @@ from .models import (
     ReplacementRecord,
     ReplaceRequest,
     RescanResult,
+    RestoreRequest,
     ScanStarted,
     ScanStatus,
     SlotDetail,
@@ -81,6 +84,10 @@ def _bulk(request: Request) -> BulkManager:
 
 def _replace(request: Request) -> ReplaceManager:
     return request.app.state.replace
+
+
+def _backup(request: Request) -> BackupManager:
+    return request.app.state.backup
 
 
 def _links(request: Request) -> LinkManager:
@@ -663,3 +670,46 @@ async def link_keep(request: Request, body: LinkKeepRequest) -> Ok:
     except BulkError as exc:
         raise _bulk_failure(exc) from exc
     return Ok()
+
+
+# --- Phase 4: backup, import, and restoring one device (SPEC §9.5) ---------------
+
+
+@router.post("/restore/plan", response_model=ConfigPlan)
+async def restore_plan(request: Request, body: RestoreRequest) -> ConfigPlan:
+    """What it takes to give a device one of its saved configurations back. Writes nothing."""
+    try:
+        return await _replace(request).restore(body)
+    except BulkError as exc:
+        raise _bulk_failure(exc) from exc
+
+
+@router.get("/backup")
+async def get_backup(request: Request, credentials: bool = False) -> Response:
+    """Everything the app knows, as a file to keep."""
+    data = await _backup(request).export(credentials)
+    return Response(
+        json.dumps(data, ensure_ascii=False, indent=1),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="shelly-mesh-manager-{data["created_at"][:10]}.json"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.post("/backup/import", response_model=BackupImported)
+async def import_backup(request: Request, mode: Literal["replace", "merge"]) -> BackupImported:
+    """Load a backup into this app. Nothing is sent to a device."""
+    # Another site can make a browser send a form or plain text, but not this.
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        raise _fail(415, "not_json", "send the file as application/json")
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > MAX_BYTES:
+            raise _fail(413, "too_large", f"a backup is at most {MAX_BYTES // 1024 // 1024} MB")
+    try:
+        return await _backup(request).load(bytes(raw), mode)
+    except BulkError as exc:
+        raise _bulk_failure(exc) from exc

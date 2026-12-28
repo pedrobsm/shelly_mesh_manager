@@ -504,11 +504,7 @@ def wanted_from(
 def _todo(gen: int, config: dict[str, Any], wanted: Wanted) -> list[str]:
     """What only the user can do on the new device."""
     todo = []
-    pins = [config.get("pin_code")] if gen < 2 else [
-        value for path, value in flatten(config).items()
-        if path.startswith("sys.ui_data.pin_locks.") and path.endswith(".value")
-    ]
-    if any(pins):
+    if _pins(gen, config):
         todo.append("Set the PIN code again; it is not copied.")
     if wanted.fields.get("mqtt.user") and not wanted.mqtt_pass:
         todo.append("Enter the MQTT password on the new device; the old one never reports it.")
@@ -528,6 +524,38 @@ def access_point_todo(old_gen: int, old: dict[str, Any], new_gen: int, new: dict
     if _access_point(old_gen, old) is False and _access_point(new_gen, new) is True:
         return ["Switch off the new device's own Wi-Fi network (access point); the old device had it off."]
     return []
+
+
+def _pins(gen: int, config: dict[str, Any]) -> list[Any]:
+    if gen < 2:
+        return [config["pin_code"]] if config.get("pin_code") else []
+    return [
+        value for path, value in flatten(config).items()
+        if path.startswith("sys.ui_data.pin_locks.") and path.endswith(".value") and value
+    ]
+
+
+def restore_todo(gen: int, snapshot: dict[str, Any], live: dict[str, Any], wanted: Wanted) -> list[str]:
+    """What a restored device had and only the user can give back, such as after a factory reset."""
+    old, now, todo = config_of(gen, snapshot), config_of(gen, live), []
+    if set(_pins(gen, old)) - set(_pins(gen, now)):
+        todo.append("Set the PIN code again; it is not restored.")
+    user = wanted.fields.get("mqtt.user")
+    if user and not wanted.mqtt_pass and not same(read_path(now, "mqtt.user"), user):
+        todo.append("Enter the MQTT password on the device; it never reports it.")
+    mode = MODE_PATH[family(gen)]
+    uncalibrated = read_path(old, "rollers.0.positioning") is True and read_path(now, "rollers.0.positioning") is False
+    if wanted.mode in ("roller", "cover") and (uncalibrated or read_path(now, mode) != wanted.mode):
+        todo.append("Calibrate the roller again.")
+    addon = read_path(old, "sys.device.addon_type")
+    if gen >= 2 and addon not in (MISSING, None) and read_path(now, "sys.device.addon_type") != addon:
+        todo.append("Set up the add-on again; it is not restored.")
+    if access_point_todo(gen, snapshot, gen, live):
+        todo.append("Switch off the device's own Wi-Fi network (access point); it was off.")
+    address = address_of(gen, snapshot)
+    if address and address != address_of(gen, live):
+        todo.append(f"Give it its fixed address {address['ip']} again, if you want it back.")
+    return todo
 
 
 def _dormant(component: str, wanted: Wanted) -> bool:

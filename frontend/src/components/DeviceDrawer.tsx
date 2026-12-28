@@ -8,6 +8,8 @@ type Props = {
   devices: Record<string, Device>;
   /** Start replacing this device by another (SPEC §9.3). */
   onReplace: (deviceId: string) => void;
+  /** Give this device one of its saved configurations back (SPEC §9.5). */
+  onRestore: (deviceId: string) => void;
   onClose: () => void;
   onChanged: () => void;
   /** Open the slot editor on one of this device's action slots (SPEC §5.4). */
@@ -18,6 +20,7 @@ export default function DeviceDrawer({
   node,
   devices,
   onReplace,
+  onRestore,
   onClose,
   onChanged,
   onEditSlot,
@@ -103,6 +106,15 @@ export default function DeviceDrawer({
           {device?.status === 'active' && (
             <button className="button" onClick={() => onReplace(node.id)}>
               Replace…
+            </button>
+          )}
+          {device?.status === 'active' && device.online && device.snapshot_count > 0 && (
+            <button
+              className="button"
+              onClick={() => onRestore(node.id)}
+              title="Write one of its saved configurations back, for example after a factory reset"
+            >
+              Restore…
             </button>
           )}
           {rescanNote && <span className="muted small">{rescanNote}</span>}
