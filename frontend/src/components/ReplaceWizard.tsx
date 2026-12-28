@@ -11,7 +11,7 @@ import type {
   SnapshotInfo,
 } from '../api';
 import { api } from '../api';
-import { AppliedDevice, PlannedDevice, followJob, nameOf } from './changes';
+import { AppliedDevice, PlannedDevice, Todo, followJob, nameOf } from './changes';
 
 type Props = {
   open: boolean;
@@ -50,18 +50,6 @@ const isNew = (device: Device) => !device.name && !device.slots.some((slot) => s
 function unfit(device: Device, old: Device): string | null {
   if (!device.online) return 'offline';
   return family(device.gen) < family(old.gen) ? 'an older generation' : null;
-}
-
-function Todo({ items }: { items: string[] }) {
-  if (!items.length) return null;
-  return (
-    <div className="bulk-group">
-      <h3>Left for you to do</h3>
-      <ul className="replace-list">
-        {items.map((item) => <li key={item}>{item}</li>)}
-      </ul>
-    </div>
-  );
 }
 
 export default function ReplaceWizard({ open, startWith, devices, demo, onClose, onApplied }: Props) {

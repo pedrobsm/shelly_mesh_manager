@@ -139,6 +139,20 @@ the wrong one:
 
 Nothing is written before you have seen the preview. The history starts with the first run of this version.
 
+## Backup and restore
+
+*Backup* in the toolbar downloads everything the app knows as one file: devices, actions, saved configurations,
+positions and address history. Passwords of the devices are left out unless you tick them; the file then holds them
+in plain text. Keys inside a script, a stored value or an action's URL are always in the file.
+
+The same screen loads such a file, either adding what is missing or replacing everything. Nothing is sent to a
+device, a damaged file changes nothing, and a copy of what was there is saved first. The app also saves a copy by
+itself once a day when something changed. These copies are in `data/backups`: the last 7, without passwords.
+
+*Restore…* in the panel of a device writes one of its own saved configurations back, for example after a factory
+reset. Put the device on the Wi-Fi with Shelly's own app first, then run a full scan. The preview lists every change
+and what is left for you to do; the address of the device is not touched.
+
 ## How the graph is built
 
 - **Nodes** — one per discovered device; plus one external node per non-Shelly URL
@@ -247,15 +261,24 @@ POST /api/links/plan                  → a plan; body {repairs: [{url_id, targe
 POST /api/links/keep                  → {url_id}: a suspicious action is right as it is
 ```
 
+Backup and restore:
+
+```
+GET  /api/backup?credentials=0|1      → the file
+POST /api/backup/import?mode=replace|merge → the file as an application/json body, at most 50 MB
+POST /api/restore/plan                → a plan; body {device_id, snapshot_id, mqtt_pass?, accept?}
+```
+
 ## Repository layout
 
 ```
 backend/app/   main.py, config.py, db.py, models.py,
                discovery/ (mdns.py, range_scan.py), adapters/ (base.py, gen1.py, gen2.py),
                resolver.py, graph.py, api.py, demo_fixtures.py, demo_lan.py,
-               slots.py, catalogue.py, bulk.py, transfer.py, translate.py, replace.py, links.py
+               slots.py, catalogue.py, bulk.py, transfer.py, translate.py, replace.py, links.py, backup.py
 frontend/src/  api.ts, graph/ (GraphView.tsx, nodeRenderer.ts, styles.ts),
                components/ (DeviceDrawer.tsx, EdgePopover.tsx, Toolbar.tsx, SlotEditor.tsx,
-               BulkConfig.tsx, ReplaceWizard.tsx, RepairLinks.tsx, changes.tsx)
+               BulkConfig.tsx, ReplaceWizard.tsx, RepairLinks.tsx,
+               RestoreDevice.tsx, BackupPanel.tsx, changes.tsx)
 Dockerfile · docker-compose.yml · Makefile · README.md
 ```

@@ -172,3 +172,15 @@ export function AppliedDevice({
     </div>
   );
 }
+
+export function Todo({ items }: { items: string[] }) {
+  if (!items.length) return null;
+  return (
+    <div className="bulk-group">
+      <h3>Left for you to do</h3>
+      <ul className="replace-list">
+        {items.map((item) => <li key={item}>{item}</li>)}
+      </ul>
+    </div>
+  );
+}

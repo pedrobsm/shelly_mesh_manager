@@ -32,6 +32,14 @@ Test devices: `192.168.33.41` and `.11` (Gen1 2.5, fw 1.14), `.31` (Gen2 Plus 2P
 
 The address history was entered by hand in a copy of the database, instead of moving a device to another address.
 
+## Step 4.5, backup and restore (2026-12-28)
+
+| Item | Result |
+|---|---|
+| Restore one device, both generations | **Pass.** On `.41` the device name and a relay name were changed, on `.143` a relay name and its auto-off time. Restoring the latest saved configuration brought back exactly those four values, in 1.5 s and 1.0 s, and a second preview found nothing to change. Both devices identical to their backups. |
+| Moving to another app | **Pass.** An export with passwords of a copy of the real database (19 devices, 159 saved configurations, 771 KB) was imported into an empty app in 0.1 s; all tables and the derived edges are the same in both. |
+| Restore after a factory reset (#69) | **Not done.** It needs somebody to put the device back on the Wi-Fi. |
+
 ## What the devices taught us
 - **A Gen2/3 cover restarts by itself** about 2 s after `invert_directions` changes, refuses writes until then (error
   −109) and is back after 8–9 s. This would also have broken a cover copied in step 4.2; both wait for it now.

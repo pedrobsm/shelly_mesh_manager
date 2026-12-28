@@ -55,6 +55,7 @@ from .models import (
     ReplacementInfo,
     ReplacementRecord,
     ReplaceRequest,
+    RestoreRequest,
     SnapshotInfo,
 )
 from .slots import device_lock, record_attempt
@@ -93,18 +94,26 @@ class Unit:
     restarted: bool = False
     # The config the plan was made from, to notice a change since.
     seen: str = field(default="", repr=False)
+    # Gets its own settings back, so there is no "new device" to speak of.
+    itself: bool = False
+
+    def _left(self) -> list[ConfigSkipped]:
+        if not self.itself:
+            return self.skipped
+        return [item.model_copy(update={"reason": item.reason.replace("the new device", "this device")})
+                for item in self.skipped]
 
     def public_plan(self) -> ConfigDevicePlan:
         return ConfigDevicePlan(
             device_id=self.device_id, name=self.name, ip=self.ip, gen=self.gen,
-            changes=[step.public() for step in self.steps], skipped=self.skipped,
+            changes=[step.public() for step in self.steps], skipped=self._left(),
             warnings=self.warnings, error=self.error, needs_restart=self.needs_restart,
         )
 
     def public_job(self) -> ConfigJobDevice:
         return ConfigJobDevice(
             device_id=self.device_id, name=self.name, ip=self.ip, state=self.state,
-            changes=[step.public() for step in self.steps], skipped=self.skipped, error=self.error,
+            changes=[step.public() for step in self.steps], skipped=self._left(), error=self.error,
             restart_required=self.restart_required, restarted=self.restarted,
         )
 
@@ -125,7 +134,7 @@ def _fingerprint(snapshot: dict[str, Any]) -> str:
 
 @dataclass
 class Replacement(Batch):
-    """A replacement or a rollback: a plan, and then the job that applied it."""
+    """A replacement, a rollback or a restore: a plan, and then the job that applied it."""
 
     kind: str = "replace"
     record_id: str | None = None
@@ -767,6 +776,41 @@ class ReplaceManager:
             batch.devices.extend(await self._plan_undo(client, json.loads(record["rewrites"]), record))
         return self._register(batch)
 
+    # --- restore (SPEC §9.5) -------------------------------------------------------
+
+    async def restore(self, request: RestoreRequest) -> ConfigPlan:
+        """Plan one of a device's own snapshots back onto it. Its address stays as it is."""
+        row = await self._device(request.device_id)
+        if row["status"] != "active" or not row["online"]:
+            raise BulkError(409, "device_offline", "the device is offline; scan again once it is on the Wi-Fi")
+        chosen = await self.db.fetchone(
+            "SELECT config FROM config_snapshots WHERE id = ? AND device_id = ?", (request.snapshot_id, row["id"])
+        )
+        if chosen is None:
+            raise BulkError(404, "no_snapshot", "that saved configuration is gone; choose another one")
+        snapshot = json.loads(chosen["config"])
+        unit = await self._unit(row)
+        unit.itself = True
+        wanted = transfer.wanted_from(unit.gen, snapshot, same_device=True, mqtt_pass=request.mqtt_pass,
+                                      accepted=request.accept)
+        batch = Replacement(
+            str(uuid.uuid4()), [unit], self.settings.demo_mode, kind="restore", old_id=row["id"],
+            old_name=row["name"], new_ip=unit.ip, wanted=wanted, runner=self._run,
+        )
+        client, _ = await self._connect()
+        async with client:
+            io = await self._io(client, unit)
+            try:
+                live = await io.read()
+            except Exception as exc:
+                raise BulkError(502, "unreachable", f"the device could not be read: {self._why(exc)}") from exc
+            await self._plan_unit(io, unit, wanted, live)
+        unit.warnings = [text.replace("the new device", "the device") for text in unit.warnings]
+        batch.todo = transfer.restore_todo(unit.gen, snapshot, live.config, wanted)
+        if io.auth is not None and not live.auth_required:
+            batch.todo.append("Set its password again; it has none now.")
+        return self._register(batch)
+
     async def _plan_undo(self, client: httpx.AsyncClient, rewrites: list[dict[str, Any]], record: Any) -> list[Unit]:
         """Put the old address back into the URLs this replacement changed, and only those."""
         by_device: dict[str, list[dict[str, Any]]] = {}
@@ -868,6 +912,8 @@ class ReplaceManager:
                 return False
             if batch.kind == "replace":
                 await self._open_record(batch, live)
+            elif batch.kind == "restore":
+                await self._store(live)  # so that the state before it can be restored as well
             if any(step.stage == "mode" for step in unit.steps):
                 live = await self._change_mode(io, wanted)
                 if live is None:
@@ -1224,6 +1270,10 @@ class ReplaceManager:
 
     async def _finish(self, batch: Replacement, fine: bool) -> None:
         others = all(unit.state in ("ok", "skipped") for unit in batch.callers)
+        if batch.kind == "restore":
+            batch.record_state = "done" if fine else "failed"
+            log.info("restore of %s: %s", batch.new.device_id, batch.record_state)
+            return
         if batch.record_id is None:
             batch.record_state = "failed"  # refused before anything was written
             return

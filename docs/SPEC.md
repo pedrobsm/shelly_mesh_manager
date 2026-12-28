@@ -557,6 +557,7 @@ Settled while building 4.3 (`translate.py`):
 - **Import** loads such a file into *this app*. It writes nothing to any device. The file is fully checked first (version, structure, references; at most 50 MB); a file from a newer version is refused. It either replaces everything, after an automatic export to `/data/backups/`, or adds only what is missing. A scan follows.
 - **Restore one device** writes a snapshot back to the device it came from, for example after a factory reset. It is the replacement job of 9.3 with the same device on both sides and without the address step.
 - An automatic export is written to `/data/backups/` before each import and once a day when something changed; the last 7 are kept, without credentials.
+- **Settled while building** (`backup.py`): the file holds the tables themselves; the derived edges and the scan and audit logs stay out. It is first loaded into an empty database in memory, so a bad file is refused before anything changes. *Replace* with a file that has no passwords keeps the stored ones of devices that are in the file. *Add what is missing* changes nothing on a device the app already has, except adding saved configurations; a device whose address is taken is added without one. An import is refused during a scan or a job. A restore only runs on a device that is online, and leaves its address alone; what only the user can redo (PIN, passwords, calibration, add-on, access point, fixed address) is listed.
 
 ### 9.6 Firmware updates (4.6)
 - A page lists each device's version, the available **stable** version, and whether the device updates itself (a `Schedule.List` job that calls `Shelly.Update`). Beta versions, custom files and downgrades are not offered.
@@ -654,7 +655,7 @@ The documentation leaves these open. Each is answered on a test device first, an
 - [x] An address that now belongs to another device is reported as suspicious, with nothing preselected.
 
 **4.5 Backup**
-- [ ] Export, import into an empty app, export again: both files hold the same data. Without the option, no credential is in the file. A damaged file changes nothing.
+- [x] Export, import into an empty app, export again: both files hold the same data. Without the option, no credential is in the file. A damaged file changes nothing.
 - [ ] A factory-reset test device gets its settings, actions and schedules back from a snapshot.
 
 **4.6 Firmware**

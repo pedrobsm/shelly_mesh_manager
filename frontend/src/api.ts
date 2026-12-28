@@ -256,7 +256,7 @@ export type ReplacementState = 'running' | 'done' | 'partial' | 'failed' | 'roll
 /** What a plan or job of a replacement says beyond its changes. */
 export type ReplacementInfo = {
   id: string | null;
-  kind: 'replace' | 'rollback';
+  kind: 'replace' | 'rollback' | 'restore';
   old_id: string;
   old_name: string | null;
   new_id: string;
@@ -274,6 +274,23 @@ export type ReplaceRequest = {
   address: AddressChoice;
   mqtt_pass?: string;
   accept?: string[];
+};
+
+export type RestoreRequest = {
+  device_id: string;
+  snapshot_id: string;
+  mqtt_pass?: string;
+  accept?: string[];
+};
+
+export type BackupImported = {
+  mode: 'replace' | 'merge';
+  devices: number;
+  snapshots: number;
+  credentials: number;
+  /** The copy of what was here before, in /data/backups. */
+  saved: string;
+  scan_id: string | null;
 };
 
 export type SnapshotInfo = {
@@ -429,6 +446,12 @@ export const api = {
   replacements: () => request<ReplacementRecord[]>('replacements'),
   replacementRollback: (id: string) =>
     request<ConfigPlan>(`replacements/${encodeURIComponent(id)}/rollback`, { method: 'POST' }),
+  restorePlan: (body: RestoreRequest) =>
+    request<ConfigPlan>('restore/plan', { method: 'POST', body: JSON.stringify(body) }),
+  /** The address of the download: a plain link, so that the browser saves it. */
+  backupUrl: (credentials: boolean) => `${base}backup${credentials ? '?credentials=1' : ''}`,
+  importBackup: (file: Blob, mode: 'replace' | 'merge') =>
+    request<BackupImported>(`backup/import?mode=${mode}`, { method: 'POST', body: file }),
   linkRepairs: () => request<LinkRepairs>('links/repairs'),
   linkPlan: (repairs: { url_id: string; target_device_id: string }[]) =>
     request<ConfigPlan>('links/plan', { method: 'POST', body: JSON.stringify({ repairs }) }),
