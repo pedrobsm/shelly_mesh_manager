@@ -422,6 +422,56 @@ class SnapshotInfo(BaseModel):
     summary: list[str] = Field(default_factory=list)
 
 
+# --- Phase 4: repairing links (SPEC §9.4) ---------------------------------------
+
+
+class LinkCandidate(BaseModel):
+    """A device a URL may be meant for."""
+
+    device_id: str
+    name: str
+    ip: str | None = None
+    # The device that has the address now.
+    current: bool = False
+    # The URL as it would become; absent, with a reason, when that is not possible.
+    new_url: str | None = None
+    reason: str | None = None
+
+
+class LinkIssue(BaseModel):
+    url_id: str
+    kind: Literal["broken", "suspicious", "unknown"]
+    slot_id: str
+    slot_label: str
+    device_id: str
+    device_name: str | None = None
+    # The device that holds the action: only then can it be changed.
+    online: bool
+    enabled: bool
+    raw_url: str
+    reason: str
+    candidates: list[LinkCandidate] = Field(default_factory=list)
+
+
+class LinkRepairs(BaseModel):
+    broken: list[LinkIssue] = Field(default_factory=list)
+    suspicious: list[LinkIssue] = Field(default_factory=list)
+    unknown: list[LinkIssue] = Field(default_factory=list)
+
+
+class LinkRepair(BaseModel):
+    url_id: str
+    target_device_id: str
+
+
+class LinkPlanRequest(BaseModel):
+    repairs: list[LinkRepair] = Field(min_length=1)
+
+
+class LinkKeepRequest(BaseModel):
+    url_id: str
+
+
 class ReplacementRecord(BaseModel):
     id: str
     old_id: str

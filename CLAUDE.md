@@ -16,13 +16,15 @@ on 2026-12-24, all eight Definition-of-Done items pass (#48–#55), hardware res
 `docs/PHASE3-HARDWARE.md`. **Phase 4 (SPEC §9) was approved by the user on
 2026-12-27** and is built in seven steps, one pull request each. Step 4.1 (remove a device, complete
 snapshots; #57, #58, #76) is merged. Step 4.2 (replace a device by one of the same family; #59–#63) is merged (PR #80).
-Step 4.3 (Gen1 → Gen2/3; #64, #65, and #78) is merged (PR #81). Next: 4.4, repair broken links.
+Step 4.3 (Gen1 → Gen2/3; #64, #65, and #78) is merged (PR #81), and so is the fix for firmware 2.x (#82, PR #83).
+Step 4.4 (repair links; #66, #67) is built and passed on hardware. Next: 4.5, backup and import.
 
 ### Layout
 ```
 backend/app/   main.py config.py db.py models.py resolver.py generator.py graph.py api.py
                demo_fixtures.py slots.py (Phase 2 writes) catalogue.py bulk.py (Phase 3)
                transfer.py translate.py replace.py demo_lan.py (Phase 4 replacement)
+               links.py (§9.4)
                discovery/ (__init__.py = scan orchestration, mdns.py, range_scan.py)
                adapters/  (base.py, gen1.py, gen2.py)
 backend/tests/ test_resolver.py (§3.5 table), test_demo_graph.py (§3.8 fixtures),
@@ -30,10 +32,10 @@ backend/tests/ test_resolver.py (§3.5 table), test_demo_graph.py (§3.8 fixture
                test_catalogue.py (§8.1 table), test_bulk.py (§8.2 against a fake LAN),
                test_remove_device.py (§9.1), test_snapshot_parts.py (§9.2),
                test_transfer.py (§9.3 table), test_translate.py (§9.3 Gen1 → Gen2/3),
-               test_replace.py (§9.3 against a simulated LAN)
+               test_replace.py (§9.3 against a simulated LAN), test_links.py (§9.4)
 frontend/src/  api.ts, graph/ (GraphView.tsx nodeRenderer.ts styles.ts),
                components/ (DeviceDrawer.tsx EdgePopover.tsx Toolbar.tsx SlotEditor.tsx BulkConfig.tsx
-               ReplaceWizard.tsx changes.tsx)
+               ReplaceWizard.tsx RepairLinks.tsx changes.tsx)
 Dockerfile · docker-compose.yml · Makefile · README.md
 ```
 
@@ -179,6 +181,10 @@ Dockerfile · docker-compose.yml · Makefile · README.md
   key would drop the change of that name. `rebuild_url()` returns a reason instead of guessing.
 - A changed `invert_directions` restarts a Gen2/3 cover by itself, so it is written alone (`cover:0#turn`), last, and
   `_sit_out_restart()` waits. `SimulatedLan.leaving` imitates it.
+- `device_addresses` is written only in `upsert_device()` and `seed_addresses()`. `links.py` derives everything else from it on
+  every request; nothing about a broken link is stored, except `link_confirmations` (a hash, as a URL may hold a password).
+- `links.py` writes through `ReplaceManager._rewrite()`, so a repair has the same checks as the callers of a replacement.
+- Previews and results are drawn by `PlannedDevice` and `AppliedDevice` in `changes.tsx`; bulk settings has its own.
 - A rollback sends the callers' old URLs byte for byte from the record; only one stored without its password is rebuilt.
 - `demo_lan.py` (`SimulatedLan`) answers like real devices, from the database. It is the demo's network and the double
   in `test_replace.py`. Like `FakeLan`, extend it when hardware shows something new. The demo's snapshots must hold

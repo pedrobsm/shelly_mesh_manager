@@ -297,6 +297,35 @@ export type ReplacementRecord = {
   can_roll_back: boolean;
 };
 
+// --- Phase 4: repairing links (SPEC §9.4) --------------------------------------
+
+/** A device an action may be meant for. */
+export type LinkCandidate = {
+  device_id: string;
+  name: string;
+  ip: string | null;
+  /** It has the address now. */
+  current: boolean;
+  new_url: string | null;
+  reason: string | null;
+};
+
+export type LinkIssue = {
+  url_id: string;
+  kind: 'broken' | 'suspicious' | 'unknown';
+  slot_id: string;
+  slot_label: string;
+  device_id: string;
+  device_name: string | null;
+  online: boolean;
+  enabled: boolean;
+  raw_url: string;
+  reason: string;
+  candidates: LinkCandidate[];
+};
+
+export type LinkRepairs = Record<'broken' | 'suspicious' | 'unknown', LinkIssue[]>;
+
 /** An action on another device that calls this one (SPEC §9.1). */
 export type DeviceReference = {
   slot_id: string;
@@ -400,6 +429,11 @@ export const api = {
   replacements: () => request<ReplacementRecord[]>('replacements'),
   replacementRollback: (id: string) =>
     request<ConfigPlan>(`replacements/${encodeURIComponent(id)}/rollback`, { method: 'POST' }),
+  linkRepairs: () => request<LinkRepairs>('links/repairs'),
+  linkPlan: (repairs: { url_id: string; target_device_id: string }[]) =>
+    request<ConfigPlan>('links/plan', { method: 'POST', body: JSON.stringify({ repairs }) }),
+  linkKeep: (url_id: string) =>
+    request<{ ok: boolean }>('links/keep', { method: 'POST', body: JSON.stringify({ url_id }) }),
   settings: () => request<AppSettings>('settings'),
   saveSettings: (ha_base_url: string | null) =>
     request<AppSettings>('settings', { method: 'PUT', body: JSON.stringify({ ha_base_url }) }),

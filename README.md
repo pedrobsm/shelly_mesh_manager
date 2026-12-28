@@ -127,6 +127,18 @@ unless *Show replaced devices* is on.
 Never copied: passwords (device, Wi-Fi, PIN; the MQTT password can be typed in), firmware and roller calibration.
 Home Assistant keeps its own references to the old address, which this app cannot see.
 
+## Repairing links
+
+The app remembers which device had which address. The *dangling* badge in the toolbar opens the actions that call
+the wrong one:
+
+- **Broken** — the device moved, or was replaced. The app proposes the same action with its new address.
+- **Suspicious** — the address belongs to another device now. You choose which of the two is meant, or say that it is
+  right as it is.
+- **Unknown** — there is no proposal; *Open action* lets you build it again.
+
+Nothing is written before you have seen the preview. The history starts with the first run of this version.
+
 ## How the graph is built
 
 - **Nodes** — one per discovered device; plus one external node per non-Shelly URL
@@ -227,15 +239,23 @@ POST /api/replacements/{id}/rollback  → a plan that undoes one
 GET  /api/graph?replaced=1            → the graph with replaced devices
 ```
 
+Repairing links:
+
+```
+GET  /api/links/repairs               → {broken[], suspicious[], unknown[]}
+POST /api/links/plan                  → a plan; body {repairs: [{url_id, target_device_id}]}
+POST /api/links/keep                  → {url_id}: a suspicious action is right as it is
+```
+
 ## Repository layout
 
 ```
 backend/app/   main.py, config.py, db.py, models.py,
                discovery/ (mdns.py, range_scan.py), adapters/ (base.py, gen1.py, gen2.py),
                resolver.py, graph.py, api.py, demo_fixtures.py, demo_lan.py,
-               slots.py, catalogue.py, bulk.py, transfer.py, translate.py, replace.py
+               slots.py, catalogue.py, bulk.py, transfer.py, translate.py, replace.py, links.py
 frontend/src/  api.ts, graph/ (GraphView.tsx, nodeRenderer.ts, styles.ts),
                components/ (DeviceDrawer.tsx, EdgePopover.tsx, Toolbar.tsx, SlotEditor.tsx,
-               BulkConfig.tsx, ReplaceWizard.tsx, changes.tsx)
+               BulkConfig.tsx, ReplaceWizard.tsx, RepairLinks.tsx, changes.tsx)
 Dockerfile · docker-compose.yml · Makefile · README.md
 ```

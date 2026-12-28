@@ -231,7 +231,7 @@ def fixtures() -> list[DeviceInventory]:
                   "fw": "20230913-112003/v1.14.0", "num_outputs": 1},
         channels=[InventoryChannel("relay", 0, "Porch light")],
         slots=[
-            # Enabled action pointing at an IP that is not (and never was) in the inventory.
+            # Enabled action pointing at an IP that is not in the inventory.
             _gen1_slot("shelly1pm-porch", "btn_on_url", 0, "input", "btn_on", enabled=True,
                        urls=["http://192.168.1.99/relay/0?turn=on"]),
             _gen1_slot("shelly1pm-porch", "btn_off_url", 0, "input", "btn_off", enabled=True,
@@ -355,6 +355,7 @@ def _describe_actions(device: DeviceInventory) -> None:
 
 
 OFFLINE_ID = "shelly25-entrance"
+LONG_AGO = "2026-01-01T00:00:00+00:00"
 
 
 async def seed_demo(db: Database, *, scan: bool = False) -> list[str]:
@@ -379,6 +380,8 @@ async def seed_demo(db: Database, *, scan: bool = False) -> list[str]:
         settled |= {device.id for device in devices if any(_calls(device, pair["old_ip"]) for pair in pairs)}
     else:
         await db.execute("DELETE FROM replacements")
+        await db.execute("DELETE FROM device_addresses")
+        await db.execute("DELETE FROM link_confirmations")
     for device in devices:
         if device.id in settled:
             continue
@@ -388,6 +391,14 @@ async def seed_demo(db: Database, *, scan: bool = False) -> list[str]:
                 continue
         await store_inventory(db, device)
     await db.execute("UPDATE devices SET online = 0 WHERE id = ?", (OFFLINE_ID,))
+    if not scan:
+        # Two links to repair (§9.4): the hall moved away from the address the porch
+        # calls, and the kitchen blinds got one that the garage had before.
+        await db.executemany(
+            "INSERT INTO device_addresses (device_id, ip, first_seen, last_seen) VALUES (?, ?, ?, ?)",
+            [("shellyplus1-hall", "192.168.1.99", LONG_AGO, LONG_AGO),
+             ("shellyplus2pm-garage", "192.168.1.21", LONG_AGO, LONG_AGO)],
+        )
     gone = {row["id"] for row in await db.fetchall("SELECT id FROM devices WHERE status = 'replaced'")}
     return [device_id for device_id in ids if device_id != OFFLINE_ID and device_id not in gone]
 

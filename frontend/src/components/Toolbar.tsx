@@ -4,13 +4,14 @@ import type { EdgeRouting, ViewOptions } from '../graph/GraphView';
 type Props = {
   demo: boolean;
   deviceCount: number;
-  counts: { dangling: number; unparsed: number };
+  counts: { dangling: number; suspicious: number; unparsed: number };
   options: ViewOptions;
   onOptions: (next: Partial<ViewOptions>) => void;
   onScan: (scope: 'full' | 'known') => void;
   onRelayout: () => void;
   onBulk: () => void;
   onReplace: () => void;
+  onRepair: () => void;
   scanning: boolean;
   status: string | null;
 };
@@ -25,6 +26,7 @@ export default function Toolbar({
   onRelayout,
   onBulk,
   onReplace,
+  onRepair,
   scanning,
   status,
 }: Props) {
@@ -134,9 +136,22 @@ export default function Toolbar({
 
       <div className="badges">
         <span className="pill">{deviceCount} devices</span>
-        <span className={`pill ${counts.dangling ? 'pill-danger' : ''}`}>
+        <button
+          className={`pill ${counts.dangling ? 'pill-danger' : ''}`}
+          onClick={onRepair}
+          title="Actions that call an address nobody has: see and repair them"
+        >
           {counts.dangling} dangling
-        </span>
+        </button>
+        {counts.suspicious > 0 && (
+          <button
+            className="pill pill-warn"
+            onClick={onRepair}
+            title="Actions whose address belongs to another device now"
+          >
+            {counts.suspicious} suspicious
+          </button>
+        )}
         <span className={`pill ${counts.unparsed ? 'pill-warn' : ''}`}>
           {counts.unparsed} unparsed
         </span>

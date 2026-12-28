@@ -37,6 +37,9 @@ from .models import (
     Graph,
     Health,
     LayoutEntry,
+    LinkKeepRequest,
+    LinkPlanRequest,
+    LinkRepairs,
     Ok,
     ParseRequest,
     ReplacementRecord,
@@ -52,6 +55,7 @@ from .models import (
     UrlTestRequest,
     UrlTestResult,
 )
+from .links import LinkManager
 from .replace import ReplaceManager
 from .slots import SlotWriteError, apply_slot_update, device_lock, revision_of, test_url
 from .resolver import external_label, format_command_label, resolve
@@ -77,6 +81,10 @@ def _bulk(request: Request) -> BulkManager:
 
 def _replace(request: Request) -> ReplaceManager:
     return request.app.state.replace
+
+
+def _links(request: Request) -> LinkManager:
+    return request.app.state.links
 
 
 def _refuse_during_job(request: Request) -> None:
@@ -627,3 +635,31 @@ async def replacement_rollback(request: Request, replacement_id: str) -> ConfigP
         return await _replace(request).rollback(replacement_id)
     except BulkError as exc:
         raise _bulk_failure(exc) from exc
+
+
+# --- Phase 4: repairing links (SPEC §9.4) ---------------------------------------
+
+
+@router.get("/links/repairs", response_model=LinkRepairs)
+async def link_repairs(request: Request) -> LinkRepairs:
+    """Actions that call an address nobody has any more, or that changed hands."""
+    return await _links(request).repairs()
+
+
+@router.post("/links/plan", response_model=ConfigPlan)
+async def link_plan(request: Request, body: LinkPlanRequest) -> ConfigPlan:
+    """What the chosen repairs would write. Writes nothing."""
+    try:
+        return await _links(request).plan(body.repairs)
+    except BulkError as exc:
+        raise _bulk_failure(exc) from exc
+
+
+@router.post("/links/keep", response_model=Ok)
+async def link_keep(request: Request, body: LinkKeepRequest) -> Ok:
+    """A suspicious action is right as it is. Nothing is sent to a device."""
+    try:
+        await _links(request).keep(body.url_id)
+    except BulkError as exc:
+        raise _bulk_failure(exc) from exc
+    return Ok()
