@@ -48,6 +48,9 @@ GEN2_EVENTS: dict[str, tuple[str, str]] = {
     "humidity.measurement": ("sensor", "report"),
 }
 
+# Understood when a device uses it, never offered: the documented name is `cover.open`.
+ALIASES = {"cover.opened"}
+
 # Config component key -> channel kind.
 COMPONENT_KINDS = {
     "switch": "relay",
@@ -301,7 +304,7 @@ async def inventory(
     ip = probe_result.ip
     info = await rpc(client, ip, "Shelly.GetDeviceInfo", auth=auth)
     config = await rpc(client, ip, "Shelly.GetConfig", auth=auth)
-    supported = await rpc(client, ip, "Webhook.ListSupported", auth=auth)
+    supported = await read_supported(client, ip, auth)
     hook_list = await rpc(client, ip, "Webhook.List", auth=auth)
     parts, unread = await snapshot_parts(client, ip, auth)
 
@@ -324,11 +327,38 @@ async def inventory(
         channels=channels_from_config(config),
         slots=(
             slots_from_hooks(device_id, hook_list.get("hooks") or [])
-            + synthetic_slots(device_id, config, supported, hook_list.get("hooks") or [])
+            + synthetic_slots(
+                device_id, config, supported or usual_events(config), hook_list.get("hooks") or []
+            )
         ),
         config={"config": config, "webhooks": hook_list, "supported": supported, **parts},
         unread=unread,
     )
+
+
+async def read_supported(
+    client: httpx.AsyncClient, ip: str, auth: httpx.Auth | None = None
+) -> dict[str, Any]:
+    """`Webhook.ListSupported`, or {} from a device that cannot give the list.
+
+    Firmware 2.1.1 answers error -113, "Response bigger than 2000", when its own
+    list is too long, and has no way to ask for a part of it (#82). An unknown
+    list refuses nothing: the device checks the event itself.
+    """
+    try:
+        return await rpc(client, ip, "Webhook.ListSupported", auth=auth)
+    except RpcError as exc:
+        log.warning("%s: list of events not read, using the usual ones: %s", ip, exc)
+        return {}
+
+
+def usual_events(config: dict[str, Any]) -> dict[str, Any]:
+    """The events every device has for the components it reports, as `ListSupported` gives them."""
+    components = component_ids(config)
+    return {"types": {
+        event: {} for event in GEN2_EVENTS
+        if event not in ALIASES and event.split(".", 1)[0] in components
+    }}
 
 
 def supported_events(supported: dict[str, Any]) -> set[str]:
@@ -366,7 +396,7 @@ async def create_hook(
     The event is validated against `Webhook.ListSupported` first, because a
     device rejects an unknown event with an error that says nothing useful.
     """
-    supported = supported_events(await rpc(client, ip, "Webhook.ListSupported", auth=auth))
+    supported = supported_events(await read_supported(client, ip, auth))
     if supported and event not in supported:
         raise DeviceError(f"this device does not support the event {event!r}")
     params: dict[str, Any] = {"cid": cid, "event": event, "enable": enabled, "urls": urls}
