@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from .api import router
+from .backup import BackupManager
 from .bulk import BulkManager
 from .config import settings
 from .db import init_db
@@ -61,6 +62,7 @@ async def lifespan(app: FastAPI):
     app.state.scans = ScanManager(db, settings)
     app.state.bulk = BulkManager(db, settings, app.state.scans)
     app.state.replace = ReplaceManager(app.state.bulk)
+    app.state.backup = BackupManager(db, settings, app.state.scans, app.state.bulk)
     app.state.links = LinkManager(app.state.replace)
 
     # Housekeeping before anything reads or writes the inventory: records stored
@@ -82,14 +84,16 @@ async def lifespan(app: FastAPI):
         # while it runs instead of starting a second, overlapping scan (#11).
         await app.state.scans.start()
 
-    ticker = None
-    if not settings.demo_mode and settings.scan_interval_min > 0:
-        ticker = asyncio.create_task(_periodic_scan(app))
+    tickers = []
+    if not settings.demo_mode:
+        tickers.append(asyncio.create_task(app.state.backup.run_daily()))
+        if settings.scan_interval_min > 0:
+            tickers.append(asyncio.create_task(_periodic_scan(app)))
 
     try:
         yield
     finally:
-        if ticker is not None:
+        for ticker in tickers:
             ticker.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await ticker

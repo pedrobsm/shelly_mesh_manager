@@ -12,6 +12,7 @@ type Props = {
   onBulk: () => void;
   onReplace: () => void;
   onRepair: () => void;
+  onBackup: () => void;
   scanning: boolean;
   status: string | null;
 };
@@ -27,6 +28,7 @@ export default function Toolbar({
   onBulk,
   onReplace,
   onRepair,
+  onBackup,
   scanning,
   status,
 }: Props) {
@@ -71,6 +73,9 @@ export default function Toolbar({
         title="Move the configuration of a device to the one that takes its place"
       >
         Replace device
+      </button>
+      <button className="button" onClick={onBackup} title="Save everything the app knows to a file, or load one">
+        Backup
       </button>
 
       <input

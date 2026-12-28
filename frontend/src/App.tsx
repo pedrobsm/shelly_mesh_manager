@@ -8,7 +8,9 @@ import SlotEditor from './components/SlotEditor';
 import EdgePopover from './components/EdgePopover';
 import BulkConfig from './components/BulkConfig';
 import ReplaceWizard from './components/ReplaceWizard';
+import BackupPanel from './components/BackupPanel';
 import RepairLinks from './components/RepairLinks';
+import RestoreDevice from './components/RestoreDevice';
 import Toolbar from './components/Toolbar';
 
 const EMPTY_GRAPH: Graph = { nodes: [], edges: [] };
@@ -49,6 +51,9 @@ export default function App() {
   const [bulkOpen, setBulkOpen] = useState(false);
   const [repairs, setRepairs] = useState<LinkRepairs>(NO_REPAIRS);
   const [repairOpen, setRepairOpen] = useState(false);
+  const [backupOpen, setBackupOpen] = useState(false);
+  const [restoreOpen, setRestoreOpen] = useState(false);
+  const [restoring, setRestoring] = useState<string | null>(null);
   const [replaceOpen, setReplaceOpen] = useState(false);
   // The device the wizard starts from when it is opened from its drawer.
   const [replacing, setReplacing] = useState<string | null>(null);
@@ -85,11 +90,12 @@ export default function App() {
     refresh().catch((exc: Error) => setStatus(exc.message));
   }, [refresh]);
 
-  const runScan = useCallback(async (scope: 'full' | 'known') => {
+  const runScan = useCallback(async (scope: 'full' | 'known', running?: string) => {
     setScanning(true);
     setStatus(scope === 'full' ? 'Full scan started…' : 'Re-reading known devices…');
     try {
-      const { scan_id: scanId } = await api.startScan(scope);
+      // An import starts one by itself; then there is only its end to wait for.
+      const scanId = running ?? (await api.startScan(scope)).scan_id;
       for (;;) {
         await new Promise((resolve) => setTimeout(resolve, POLL_MS));
         const state = await api.scanStatus(scanId);
@@ -153,6 +159,7 @@ export default function App() {
           setReplacing(null);
           setReplaceOpen(true);
         }}
+        onBackup={() => setBackupOpen(true)}
         onRepair={() => setRepairOpen(true)}
         onRelayout={() => setRelayoutToken((token) => token + 1)}
         scanning={scanning}
@@ -194,6 +201,11 @@ export default function App() {
               setReplaceOpen(true);
               setSelectedNode(null);
             }}
+            onRestore={(deviceId) => {
+              setRestoring(deviceId);
+              setRestoreOpen(true);
+              setSelectedNode(null);
+            }}
             onClose={() => setSelectedNode(null)}
             onChanged={() => void refresh()}
             onEditSlot={(slotId) => {
@@ -217,6 +229,25 @@ export default function App() {
           demo={demo}
           onClose={() => setBulkOpen(false)}
           onApplied={() => void refresh()}
+        />
+        <RestoreDevice
+          open={restoreOpen}
+          device={devices[restoring ?? '']}
+          demo={demo}
+          onClose={() => setRestoreOpen(false)}
+          onApplied={() => void refresh()}
+        />
+        <BackupPanel
+          open={backupOpen}
+          demo={demo}
+          onClose={() => setBackupOpen(false)}
+          onImported={(scanId) => {
+            setSelectedNode(null);
+            setSelectedEdge(null);
+            setEditingSlot(null);
+            void refresh();
+            if (scanId) void runScan('full', scanId);
+          }}
         />
         <RepairLinks
           open={repairOpen}

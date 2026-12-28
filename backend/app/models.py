@@ -347,7 +347,8 @@ class ReplacementInfo(BaseModel):
 
     # None until the job has started and there is something to roll back.
     id: str | None = None
-    kind: Literal["replace", "rollback"]
+    # A restore has the same device on both sides (SPEC §9.5).
+    kind: Literal["replace", "rollback", "restore"]
     old_id: str
     old_name: str | None = None
     new_id: str
@@ -470,6 +471,25 @@ class LinkPlanRequest(BaseModel):
 
 class LinkKeepRequest(BaseModel):
     url_id: str
+
+
+class RestoreRequest(BaseModel):
+    device_id: str
+    snapshot_id: str
+    mqtt_pass: str | None = Field(default=None, repr=False, max_length=255)
+    accept: list[str] = Field(default_factory=list)
+
+
+class BackupImported(BaseModel):
+    """What an import brought in, and where the copy of what was here is."""
+
+    mode: Literal["replace", "merge"]
+    devices: int
+    snapshots: int
+    credentials: int
+    saved: str
+    # The scan that follows; none in demo mode.
+    scan_id: str | None = None
 
 
 class ReplacementRecord(BaseModel):
