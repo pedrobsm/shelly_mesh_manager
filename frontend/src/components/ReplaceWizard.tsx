@@ -1,4 +1,4 @@
-/** Replace a device by another of the same family (SPEC §9.3): devices → address → preview → result. */
+/** Replace a device by another of its generation or a newer one (SPEC §9.3): devices → address → preview → result. */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   AddressChoice,
@@ -50,8 +50,7 @@ const isNew = (device: Device) => !device.name && !device.slots.some((slot) => s
 /** Why `device` cannot take the place of `old`; null when it can. */
 function unfit(device: Device, old: Device): string | null {
   if (!device.online) return 'offline';
-  if (family(device.gen) === family(old.gen)) return null;
-  return old.gen < 2 ? 'Gen1 to Gen2/3 comes later' : 'an older generation';
+  return family(device.gen) < family(old.gen) ? 'an older generation' : null;
 }
 
 function Skipped({ items }: { items: ConfigSkipped[] }) {
@@ -103,6 +102,8 @@ export default function ReplaceWizard({ open, startWith, devices, demo, onClose,
   const old: Device | undefined = devices[oldId];
   const fresh: Device | undefined = devices[newId];
   const snapshot = snapshots.find((item) => item.id === snapshotId);
+  // Gen1 to Gen2/3: settings, actions and URLs are translated instead of copied.
+  const crossing = Boolean(old && fresh && family(old.gen) < family(fresh.gen));
 
   const run = useCallback(async (work: () => Promise<void>) => {
     setBusy(true);
@@ -392,7 +393,7 @@ export default function ReplaceWizard({ open, startWith, devices, demo, onClose,
                   </strong>
                   <br />
                   {snapshot?.static_ip
-                    ? 'No other device has to change, and Home Assistant finds it where it was. The old device must be unplugged.'
+                    ? `No other device has to change${crossing ? '' : ', and Home Assistant finds it where it was'}. The old device must be unplugged.`
                     : 'Not possible: the old device got its address from the router. Reserve that address for the new device there instead.'}
                 </span>
               </label>
@@ -410,6 +411,12 @@ export default function ReplaceWizard({ open, startWith, devices, demo, onClose,
                 </span>
               </label>
             </div>
+            {crossing && (
+              <div className="notice">
+                The new device is of a newer generation. Its settings, actions and schedules are translated; the
+                preview lists everything that has no counterpart.
+              </div>
+            )}
             <div className="bulk-group">
               <h3>MQTT</h3>
               <div className="bulk-setting">

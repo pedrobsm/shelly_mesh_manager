@@ -277,7 +277,7 @@ def _step_label(gen: int, row: Row | None, path: str) -> str:
     return f"{row.label if row else path} ({path.rsplit('.', 1)[-1]})"
 
 
-def _component_label(component: str) -> str | None:
+def component_label(component: str) -> str | None:
     name, _, idx = component.replace(":", ".").partition(".")
     if not idx.isdigit():
         return None
@@ -465,7 +465,7 @@ def wanted_from(
                 name = path[len(component) + 1 :] or path
                 wanted.not_copied.append(
                     skipped(f"set:{path}", name, "this app does not know the setting",
-                            _component_label(component))
+                            component_label(component))
                 )
         elif path == MODE_PATH[family(gen)]:
             wanted.mode = value or None
@@ -519,10 +519,13 @@ def _todo(gen: int, config: dict[str, Any], wanted: Wanted) -> list[str]:
     return todo
 
 
-def access_point_todo(gen: int, old: dict[str, Any], new: dict[str, Any]) -> list[str]:
+def _access_point(gen: int, snapshot: dict[str, Any]) -> Any:
+    return read_path(config_of(gen, snapshot), "wifi_ap.enabled" if gen < 2 else "wifi.ap.enable")
+
+
+def access_point_todo(old_gen: int, old: dict[str, Any], new_gen: int, new: dict[str, Any]) -> list[str]:
     """The device's own Wi-Fi network is not copied, but a new device has it on, without a password."""
-    path = "wifi_ap.enabled" if gen < 2 else "wifi.ap.enable"
-    if read_path(config_of(gen, old), path) is False and read_path(config_of(gen, new), path) is True:
+    if _access_point(old_gen, old) is False and _access_point(new_gen, new) is True:
         return ["Switch off the new device's own Wi-Fi network (access point); the old device had it off."]
     return []
 
@@ -564,7 +567,7 @@ def build_steps(
 
     def lack(component: str) -> None:
         if component not in missing and not _dormant(component, wanted):
-            label = _component_label(component) or component
+            label = component_label(component) or component
             left.append(skipped(f"part:{component}", label, "the new device does not have it"))
         missing.add(component)
 
@@ -584,7 +587,7 @@ def build_steps(
     for path, value in wanted.fields.items():
         component = component_of(path)
         row = row_for(gen, path)
-        label, channel = row.label if row else path, _component_label(component)
+        label, channel = row.label if row else path, component_label(component)
         if component != path and "." in path and lacks(component):
             lack(component)
             continue
@@ -733,7 +736,7 @@ def _action_steps(
             component = f"{slot[0].split('.', 1)[0]}:{slot[1]}"
             if _COUNTED.fullmatch(component) and lacks(component):
                 lack(component)
-                reason = f"the new device has no {_component_label(component)}"
+                reason = f"the new device has no {component_label(component)}"
             elif events and slot[0] not in events and _COUNTED.fullmatch(component) and there is None:
                 # A mode change brings its own events, which this list cannot know yet.
                 known = {event.split(".", 1)[0] for event in events}
@@ -794,7 +797,7 @@ def _schedule_steps(
                 call["params"] = {**params, "id": new_ids.get(old_names[idx], idx)}
             elif _COUNTED.fullmatch(f"{component}:{idx}") and lacks(f"{component}:{idx}"):
                 lack(f"{component}:{idx}")
-                reason = f"the new device has no {_component_label(f'{component}:{idx}')}"
+                reason = f"the new device has no {component_label(f'{component}:{idx}')}"
         if reason:
             left.append(skipped(f"schedule:{nth}", f"Schedule {text}", reason))
             continue

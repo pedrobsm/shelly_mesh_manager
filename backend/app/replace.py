@@ -19,7 +19,7 @@ from typing import Any, Iterable
 
 import httpx
 
-from . import transfer
+from . import transfer, translate
 from .adapters import base, gen1, gen2
 from .adapters.base import DeviceError, DeviceInventory, canonical_json, channel_label, strip_volatile
 from .bulk import (
@@ -62,6 +62,8 @@ from .transfer import Step, Wanted, action_label, actions_of, host_of, redact_ur
 
 log = logging.getLogger(__name__)
 
+# A cover that turns its motor round restarts by itself about 2 s after the write.
+TURN_GRACE_S = 4.0
 ADDRESS_WAIT_S = 60.0
 ADDRESS_POLL_S = 1.0
 LOCATION_WAIT_S = 20.0
@@ -246,7 +248,7 @@ class DeviceIO:
         groups: dict[str, list[Step]] = {}
         for step in steps:
             path = step.op["path"]
-            where = path.split(".")[0] if self.unit.gen >= 2 else (
+            where = path.split(".")[0] + ("#turn" if path.endswith(".invert_directions") else "") if self.unit.gen >= 2 else (
                 gen1.field_target(path, self.unit.model, mode)[0]
                 + ("#mqtt" if path.startswith("mqtt.") else "")
                 + ("#detect" if path == "tzautodetect" else "")
@@ -258,6 +260,8 @@ class DeviceIO:
         late = ("/settings#mqtt", "/settings/cloud", "/settings#detect")
 
         def rank(where: str) -> int:
+            if where.endswith("#turn"):
+                return 9  # it restarts the device
             return order.get(where.split(":")[0], late.index(where) + 4 if where in late else 0)
 
         return sorted(groups.items(), key=lambda item: rank(item[0]))
@@ -266,7 +270,7 @@ class DeviceIO:
         """One request; True when the device wants a restart."""
         fields = {step.op["path"]: step.op["value"] for step in steps}
         if self.unit.gen >= 2:
-            return await gen2.write_config(self.client, self.unit.ip, where, fields, self.auth)
+            return await gen2.write_config(self.client, self.unit.ip, where.split("#")[0], fields, self.auth)
         form: dict[str, str] = {}
         for path, value in fields.items():
             page, name = gen1.field_target(path, self.unit.model, mode)
@@ -411,12 +415,9 @@ class ReplaceManager:
         old, new = await self._device(request.old_id), await self._device(request.new_id)
         if old["id"] == new["id"]:
             raise BulkError(422, "same_device", "choose two different devices")
-        if transfer.family(old["gen"]) != transfer.family(new["gen"]):
-            raise BulkError(
-                422, "other_generation",
-                "a Gen1 device can only be replaced by another Gen1 for now; Gen1 to Gen2/3 comes in the next step"
-                if old["gen"] < 2 else "a Gen2 or Gen3 device cannot be replaced by a Gen1",
-            )
+        if old["gen"] >= 2 > new["gen"]:
+            raise BulkError(422, "other_generation", "a Gen2 or Gen3 device cannot be replaced by a Gen1")
+        crossing = old["gen"] < 2 <= new["gen"]
         if not new["online"]:
             raise BulkError(409, "device_offline", "the new device is offline; scan again once it is on the Wi-Fi")
         chosen = await self.db.fetchone(
@@ -450,11 +451,21 @@ class ReplaceManager:
                 live = await io.read()
             except Exception as exc:
                 raise BulkError(502, "unreachable", f"the new device could not be read: {self._why(exc)}") from exc
-            swap = (old_ip, unit.ip) if request.address == "keep" and old_ip else None
-            wanted = transfer.wanted_from(
-                old["gen"], snapshot, mac=old_unit.mac, swap=swap, mqtt_pass=request.mqtt_pass,
-                accepted=request.accept,
-            )
+            components: set[str] = set()
+            if crossing:
+                config = transfer.config_of(unit.gen, live.config)
+                components = await self._components(io, config, translate.wanted_mode(transfer.config_of(1, snapshot), config))
+                wanted = translate.translate(
+                    snapshot, config, components, mac=old_unit.mac, mqtt_pass=request.mqtt_pass, accepted=request.accept,
+                    host=str((network or {}).get("ip")) if request.address == "takeover" else unit.ip,
+                    own_hosts=(old_ip, (network or {}).get("ip")),
+                )
+            else:
+                swap = (old_ip, unit.ip) if request.address == "keep" and old_ip else None
+                wanted = transfer.wanted_from(
+                    old["gen"], snapshot, mac=old_unit.mac, swap=swap, mqtt_pass=request.mqtt_pass,
+                    accepted=request.accept,
+                )
             wanted.gen = unit.gen
             batch = Replacement(
                 str(uuid.uuid4()), [unit], self.settings.demo_mode, old_id=old["id"], old_name=old["name"],
@@ -463,15 +474,17 @@ class ReplaceManager:
             )
             await self._plan_unit(io, unit, wanted, live)
             batch.overwrites = bool(new["name"]) or any(a["enable"] for a in actions_of(unit.gen, live.config))
-            batch.todo.extend(transfer.access_point_todo(unit.gen, snapshot, live.config))
+            batch.todo.extend(transfer.access_point_todo(old["gen"], snapshot, unit.gen, live.config))
             if json.loads(old["raw_info"] or "{}").get("auth_en") or old["auth_required"]:
                 batch.todo.append("Set a password on the new device; the old one's is not copied.")
             if request.address == "takeover":
                 if network != transfer.address_of(unit.gen, live.config):
                     unit.steps.append(self._address_step(unit, network or {}))
                 await self._warn_takeover(unit)
+                if crossing:
+                    await self._warn_silent(unit, old["id"], str((network or {}).get("ip")), components)
             elif old_ip:
-                rewrite = await self._plan_callers(client, batch, old_ip, unit.ip)
+                rewrite = await self._plan_callers(client, batch, old_ip, unit.ip, components if crossing else None)
                 batch.devices.extend(rewrite)
                 await self._warn_mentions(batch, old_ip, snapshot)
             else:
@@ -482,6 +495,10 @@ class ReplaceManager:
                 unit.warnings.append(
                     "The old device is still online. Unplug it before the next scan, or both do the same work."
                 )
+            if crossing:
+                unit.warnings.append(
+                    "Home Assistant, and MQTT if you use it, see a Gen2/3 device as a different one: set it up there again."
+                )
             await self._name_users(unit, old["id"])
         return self._register(batch)
 
@@ -491,6 +508,14 @@ class ReplaceManager:
             plan_id=batch.id, devices=[device.public_plan() for device in batch.devices],
             simulated=batch.simulated, replacement=batch.info(),
         )
+
+    @staticmethod
+    async def _components(io: DeviceIO, config: dict[str, Any], mode: str | None) -> set[str]:
+        """What a Gen2/3 device has once it is in `mode`."""
+        now = {name for name in config if ":" in name}
+        if mode and mode != ((config.get("sys") or {}).get("device") or {}).get("profile"):
+            return (await io.profiles()).get(mode, now)
+        return now
 
     async def _plan_unit(self, io: DeviceIO, unit: Unit, wanted: Wanted, live: DeviceInventory) -> None:
         """Fill in what has to change on the new device."""
@@ -570,7 +595,8 @@ class ReplaceManager:
         for ref in await self._references(old_id):
             if ref["kind"]:
                 where = f"{ref['device_name'] or ref['device_id']} · {base.slot_label(ref['source_kind'], ref['source_idx'], ref['event'])}"
-                users.setdefault(channel_label(ref["kind"], ref["idx"]), []).append(where)
+                kind = {"roller": "cover", "white": "light"}.get(ref["kind"], ref["kind"]) if unit.gen >= 2 else ref["kind"]
+                users.setdefault(channel_label(kind, ref["idx"]), []).append(where)
         for item in unit.skipped:
             if item.key.startswith("part:") and item.label in users:
                 item.reason += "; used by " + ", ".join(users[item.label])
@@ -584,6 +610,22 @@ class ReplaceManager:
             unit.warnings.append(
                 f"These devices call the new device at {unit.ip}, which it gives up: {', '.join(sorted(callers))}."
             )
+
+    async def _warn_silent(self, unit: Unit, old_id: str, ip: str, components: set[str]) -> None:
+        """Gen2/3 answers most Gen1 URLs. Name the actions whose URL it does not (SPEC §9.3 item 6)."""
+        rows = await self.db.fetchall(
+            """SELECT d.name, d.id, s.source_kind, s.source_idx, s.event, u.raw_url
+               FROM action_urls u JOIN action_slots s ON s.id = u.slot_id JOIN devices d ON d.id = s.device_id
+               WHERE d.id NOT IN (?, ?) AND d.status = 'active' ORDER BY d.name, s.id, u.position""",
+            (old_id, unit.device_id),
+        )
+        for row in rows:
+            if host_of(row["raw_url"]) == ip and not translate.still_answers(row["raw_url"], ip, components):
+                where = base.slot_label(row["source_kind"], row["source_idx"], row["event"])
+                unit.warnings.append(
+                    f"{row['name'] or row['id']} · {where} calls {redact_url(row['raw_url'])}, "
+                    "which the new device does not answer. Build that action again."
+                )
 
     async def _warn_mentions(self, batch: Replacement, old_ip: str, snapshot: dict[str, Any]) -> None:
         """Schedules, scripts and stored values are listed, never edited (SPEC §9.3 item 6)."""
@@ -608,9 +650,14 @@ class ReplaceManager:
         )
 
     async def _plan_callers(
-        self, client: httpx.AsyncClient, batch: Replacement, old_ip: str, new_ip: str
+        self, client: httpx.AsyncClient, batch: Replacement, old_ip: str, new_ip: str,
+        components: set[str] | None = None,
     ) -> list[Unit]:
-        """Every action on another device that calls `old_ip`, read live."""
+        """Every action on another device that calls `old_ip`, read live.
+
+        With `components` the new device is of another generation: the URLs are
+        built again for it, and one that cannot be is listed.
+        """
         rows = await self.db.fetchall(
             "SELECT * FROM devices WHERE status = 'active' AND id NOT IN (?, ?) ORDER BY name, id",
             (batch.old_id, batch.new.device_id),
@@ -636,10 +683,18 @@ class ReplaceManager:
                     unit.error = f"could not be read, so its actions are not changed: {self._why(exc)}"
                     return unit
             for slot, action in actions.items():
-                after = [swap_host(url, old_ip, new_ip) for url in action["urls"]]
+                after = []
+                for nth, url in enumerate(action["urls"]):
+                    new, reason = swap_host(url, old_ip, new_ip), None
+                    if components is not None and host_of(url) == old_ip:
+                        new, reason = translate.rebuild_url(url, new_ip, components)
+                    if new is None:
+                        label = f"Action {action_label(unit.gen, action)}: {redact_url(url)}"
+                        unit.skipped.append(transfer.skipped(f"url:{slot}:{nth}", label, f"{reason}; build it again"))
+                    after.append(url if new is None else new)
                 if after != action["urls"]:
                     unit.steps.append(self._url_step(unit, slot, action, after))
-            return unit if unit.steps else None
+            return unit if unit.steps or unit.skipped else None
 
         return [unit for unit in await asyncio.gather(*(one(row) for row in rows)) if unit]
 
@@ -739,7 +794,8 @@ class ReplaceManager:
                                                          "changed since the replacement; left as it is"))
                     continue
                 after = [
-                    swap_host(url, record["new_ip"], record["old_ip"]) if old != new else url
+                    # As it was, byte for byte; one with a password was stored without it.
+                    url if old == new else swap_host(url, record["new_ip"], record["old_ip"]) if "***@" in old else old
                     for url, old, new in zip(action["urls"], item["old"], item["new"])
                 ]
                 unit.steps.append(self._url_step(unit, item["slot_id"], action, after))
@@ -951,10 +1007,19 @@ class ReplaceManager:
             }
             await self._audit(unit, "config_update", {"component": where.replace("#", " "), "fields": fields},
                               f"failed:{error}" if error else "sent")
+            if not error and where.endswith("#turn"):
+                await self._sit_out_restart(io)
             if not error:
                 for step in unit.steps:
                     if step.op.get("path") == SECRET_PATH and SECRET_PATH in fields:
                         step.result, step.detail = "sent", "a device never reports its password back"
+
+    async def _sit_out_restart(self, io: DeviceIO) -> None:
+        """The device answers for a moment longer, refuses every write, and is then gone for some seconds."""
+        if not self.settings.demo_mode:
+            await asyncio.sleep(TURN_GRACE_S)
+        if await self._wait_at(io, io.unit.ip, RESTART_WAIT_S) is None:
+            raise httpx.ConnectTimeout("")
 
     async def _await_location(self, io: DeviceIO, wanted: Wanted, failures: dict[str, str]) -> None:
         """Give a Gen1 its location detection back, or its old location when that finds nothing."""

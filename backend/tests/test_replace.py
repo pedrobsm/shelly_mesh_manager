@@ -57,7 +57,7 @@ class Lan(SimulatedLan):
 
 @pytest.fixture
 def net(client, monkeypatch) -> Lan:  # noqa: F811
-    for name in ("RESTART_GRACE_S", "RESTART_POLL_S", "DETECT_POLL_S", "ADDRESS_POLL_S"):
+    for name in ("RESTART_GRACE_S", "TURN_GRACE_S", "RESTART_POLL_S", "DETECT_POLL_S", "ADDRESS_POLL_S"):
         monkeypatch.setattr(replace, name, 0.01)
     for name in ("RESTART_WAIT_S", "LOCATION_WAIT_S", "ADDRESS_WAIT_S"):
         monkeypatch.setattr(replace, name, 0.05)
@@ -165,7 +165,6 @@ def test_the_preview_writes_nothing_and_says_what_is_left_out(client, net):  # n
 @pytest.mark.parametrize(
     ("body", "status", "code"),
     [
-        ({"old": OFFLINE_ID, "new": NEW}, 422, "other_generation"),
         ({"old": NEW, "new": LIVING}, 422, "other_generation"),
         ({"old": HALL, "new": HALL}, 422, "same_device"),
         ({"old": LIVING, "new": OFFLINE_ID}, 409, "device_offline"),
@@ -531,3 +530,103 @@ def test_the_report_asks_to_switch_off_the_new_devices_access_point(client, net)
     assert not [text for text in planned(client)["replacement"]["todo"] if "access point" in text]
     net.devices[NEW_IP].config["wifi"]["ap"] = {"enable": True, "is_open": True}
     assert [text for text in planned(client)["replacement"]["todo"] if "access point" in text]
+
+
+# --- Gen1 → Gen2/3 (step 4.3) --------------------------------------------------------
+
+ENTRANCE_IP, PORCH_IP, LIVING_IP = "192.168.1.14", "192.168.1.12", "192.168.1.10"
+
+
+def test_a_gen1_is_replaced_by_a_gen2_and_back(client, net):  # noqa: F811
+    """The whole way with the address kept: translated, callers rebuilt, and undone byte for byte."""
+    net.devices[PORCH_IP].actions["btn_off_url"][0]["urls"] = [
+        f"http://{ENTRANCE_IP}/relay/1?turn=off&timer=5", f"http://{ENTRANCE_IP}/status"]
+    before = {ip: state_of(device) for ip, device in net.devices.items()}
+    plan = planned(client, old=OFFLINE_ID)
+    new = by_id(plan)[NEW]
+    assert {"set:sys.device.name", "set:switch:0.name", "set:switch:1.initial_state",
+            "action:input.toggle_on:0:0", "schedule:0"} <= keys(new)
+    assert "mode" not in keys(new)
+    assert {item["label"] for item in new["skipped"]} == {
+        "LED (led_status_disable True)", "Detect time zone and location"}
+    assert any("Home Assistant" in text and "different one" in text for text in new["warnings"])
+    # A URL without an equivalent is listed at the device that has it.
+    assert [item["reason"] for item in by_id(plan)["shelly1pm-porch"]["skipped"]] == [
+        "the app cannot tell what it does; build it again"]
+
+    job = apply(client, plan)
+    assert results(job) == {"verified"} and job["replacement"]["state"] == "done", job
+    fresh = net.devices[NEW_IP]
+    assert fresh.hooks[0]["event"] == "input.toggle_on" and fresh.hooks[0]["urls"] == [f"http://{HALL_IP}/relay/0?turn=on"]
+    assert fresh.schedules[0]["timespec"] == "@sunset * * SUN,MON,TUE,WED,THU,FRI,SAT"
+    assert fresh.schedules[0]["calls"] == [{"method": "Switch.Set", "params": {"id": 1, "on": True}}]
+    assert net.devices[LIVING_IP].actions["btn_off_url"][0]["urls"] == [f"http://{NEW_IP}/rpc/Switch.Set?id=0&on=false"]
+    assert net.devices[PORCH_IP].actions["btn_off_url"][0]["urls"] == [
+        f"http://{NEW_IP}/rpc/Switch.Set?id=1&on=false&toggle_after=5", f"http://{ENTRANCE_IP}/status"]
+    edges = [edge for edge in client.get("/api/graph").json()["edges"] if edge["target"] == NEW]
+    assert {edge["status"] for edge in edges} == {"ok"}
+
+    restart_app(client)
+    job = apply(client, client.post(f"/api/replacements/{record(client)['id']}/rollback").json())
+    assert job["replacement"]["state"] == "rolled_back" and results(job) == {"verified"}, job
+    assert {ip: state_of(device) for ip, device in net.devices.items()} == before
+
+
+def test_a_gen2_at_the_address_of_a_gen1(client, net):  # noqa: F811
+    net.devices[PORCH_IP].actions["btn_off_url"][0]["urls"] = [f"http://{ENTRANCE_IP}/status"]
+    refresh(client, net, PORCH_IP)
+    plan = planned(client, old=OFFLINE_ID, address="takeover")
+    assert len(plan["devices"]) == 1
+    warned = [text for text in plan["devices"][0]["warnings"] if "does not answer" in text]
+    assert len(warned) == 1 and warned[0].startswith("Porch · SW1 · button off calls http://192.168.1.14/status")
+    job = apply(client, plan)
+    assert job["replacement"]["state"] == "done" and net.devices[ENTRANCE_IP].mac == "A8032ABD7CF5", job
+    # The Gen1 URL of the living room still reaches a relay.
+    edges = {edge["source"]: edge for edge in client.get("/api/graph").json()["edges"] if edge["target"] == NEW}
+    assert edges[LIVING]["status"] == "ok"
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_a_gen1_roller_becomes_a_cover(client, net, turned):  # noqa: F811
+    """The new device changes its profile, and turning the motor round restarts it once more."""
+    old = net.devices[BLINDS2_IP]
+    old.config["rollers"][0]["swap"] = turned
+    old.actions["roller_stop_url"][0] = {"index": 0, "enabled": True, "urls": [f"http://{BLINDS2_IP}/roller/0?go=stop"]}
+    old.config["mqtt"].update(server="10.0.0.5:1883")
+    refresh(client, net, BLINDS2_IP)
+    before = state_of(net.devices[NEW_IP])
+    plan = planned(client, old=BLINDS2)
+    assert by_id(plan)[NEW]["changes"][0]["key"] == "mode"
+    assert "Relay" not in json.dumps(by_id(plan)[NEW]["skipped"])
+    job = apply(client, plan)
+    assert job["replacement"]["state"] == "done" and results(job) == {"verified"}, job
+    new = net.devices[NEW_IP]
+    assert new.config["cover:0"]["maxtime_open"] == 20.0 and new.config["cover:0"]["invert_directions"] is turned
+    assert [hook["urls"] for hook in new.hooks] == [[f"http://{NEW_IP}/rpc/Cover.Stop?id=0"]]
+    assert any("Calibrate" in text for text in job["replacement"]["todo"])
+    job = apply(client, client.post(f"/api/replacements/{record(client)['id']}/rollback").json())
+    assert job["replacement"]["state"] == "rolled_back", job
+    after = state_of(new)
+    for idx in (0, 1):  # back in its profile, it reports limits that the fixture leaves out
+        switch = f"switch:{idx}"
+        after["config"][switch] = {key: after["config"][switch][key] for key in before["config"][switch]}
+    assert after == before
+
+
+def test_a_channel_a_gen2_lacks_is_listed_with_its_users(client, net):  # noqa: F811
+    hall = net.devices[HALL_IP]
+    assert "switch:1" not in hall.config
+    plan = planned(client, old=OFFLINE_ID, new=HALL)
+    skipped = {item["key"]: item for item in by_id(plan)[HALL]["skipped"]}
+    assert "used by Porch · SW1 · button off" in skipped["part:switch:1"]["reason"]
+    assert skipped["schedule:0"]["reason"] == "the new device has no Relay 1"
+    assert by_id(plan)["shelly1pm-porch"]["skipped"][0]["reason"].startswith("the new device has no Relay 1")
+
+
+def test_the_same_family_survives_a_motor_that_turns_round(client, net):  # noqa: F811
+    """`invert_directions` restarts the device by itself; the writes after it must wait (4.2)."""
+    net.devices["192.168.1.13"].config["cover:0"].update(invert_directions=True, maxtime_open=11.0)
+    refresh(client, net, "192.168.1.13")
+    job = apply(client, planned(client, old=GARAGE, new=NEW))
+    assert job["replacement"]["state"] == "done", job
+    assert net.devices[NEW_IP].config["cover:0"]["invert_directions"] is True and len(net.devices[NEW_IP].hooks) == 2

@@ -15,7 +15,21 @@ Test devices: `192.168.33.41` and `.11` (Gen1 2.5, fw 1.14), `.31` (Gen2 Plus 2P
 | #60 `.31` → `.143`, own address | **Pass.** 24 changes on `.143` and the two actions of `.21` that called `.31`, verified in 16 s with the restart of `.143` allowed. Only the host changed in both URLs, and the disabled one stayed disabled. The new URL switched the relay. Rolled back in 14 s. |
 | #60 state afterwards | `.143` and `.21` identical to their backups after each rollback. |
 
+## Step 4.3, replacing a Gen1 by a Gen2/3 (2026-12-28)
+
+| Item | Result |
+|---|---|
+| #65 `.41` → `.143`, own address | **Pass.** 19 changes, two of them actions, verified in 12 s with the restart of `.143` allowed. `.41` was only read, and identical afterwards. Not copied and listed: the appliance type of both relays. |
+| #65 rollback | **Pass.** 11 s. `.143` identical to its backup. |
+| Preview of the 13 other Gen1 devices on the LAN | Read only, nothing written. Every action was either translated or listed with a reason. |
+
 ## What the devices taught us
+- **A Gen2/3 cover restarts by itself** about 2 s after `invert_directions` changes, refuses writes until then (error
+  −109) and is back after 8–9 s. This would also have broken a cover copied in step 4.2; both wait for it now.
+- **`match_input` needs `in_mode: follow`**; every other input mode refuses it.
+- **Gen2/3 answers Gen1 URLs** under `/relay`, `/roller` (cover profile) and `/light`, `timer` included, but not `/white`,
+  `/color` or `/status`.
+- **A webhook can call its own device** by its address. With `localhost` nothing happened.
 - **Gen1 names of fields.** A few settings are written under another name than they are reported under:
   a roller's `button_type` is written as `btn_type`, `coiot.enabled` as `coiot_enable`, the time server is switched
   off with an empty `sntp_server`, and `coiot_peer` is cleared with `mcast`.
@@ -35,6 +49,10 @@ Test devices: `192.168.33.41` and `.11` (Gen1 2.5, fw 1.14), `.31` (Gen2 Plus 2P
   not say so although `.31` had it switched off. The report now asks to switch it off.
 
 ## Not covered
+- **Step 4.3, a real button press.** The two actions were read back from `.143`, but the firmware has no way to simulate a
+  press (`Input.Trigger` does not exist, and inverting the input fires no event). That a webhook reaches its own device was shown with `switch.on`.
+- **Step 4.3 with the address taken over**, a roller and a weekly rule: only against the simulated devices. `.41` was
+  not unplugged. The schedule formats and the cover profile were tried on `.143` one by one.
 - The wall button of `.21` was not pressed: its stored URLs were read back and called from the dev host.
 - Gen1 lights, plugs and energy meters, and Gen2/3 covers and lights: there is none among the test devices. The names come
   from the documentation, and the read-back reports a field that does not stick.

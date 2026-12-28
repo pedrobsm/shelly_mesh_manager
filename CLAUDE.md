@@ -15,21 +15,22 @@ so no Phase 1 or 2 check is left open.
 on 2026-12-24, all eight Definition-of-Done items pass (#48–#55), hardware results in
 `docs/PHASE3-HARDWARE.md`. **Phase 4 (SPEC §9) was approved by the user on
 2026-12-27** and is built in seven steps, one pull request each. Step 4.1 (remove a device, complete
-snapshots; #57, #58, #76) is merged. Step 4.2 (replace a device by one of the same family; #59–#63) is built and passed on hardware.
-Next: 4.3, Gen1 → Gen2/3.
+snapshots; #57, #58, #76) is merged. Step 4.2 (replace a device by one of the same family; #59–#63) is merged (PR #80).
+Step 4.3 (Gen1 → Gen2/3; #64, #65, and #78) is built and passed on hardware. Next: 4.4, repair broken links.
 
 ### Layout
 ```
 backend/app/   main.py config.py db.py models.py resolver.py generator.py graph.py api.py
                demo_fixtures.py slots.py (Phase 2 writes) catalogue.py bulk.py (Phase 3)
-               transfer.py replace.py demo_lan.py (Phase 4 replacement)
+               transfer.py translate.py replace.py demo_lan.py (Phase 4 replacement)
                discovery/ (__init__.py = scan orchestration, mdns.py, range_scan.py)
                adapters/  (base.py, gen1.py, gen2.py)
 backend/tests/ test_resolver.py (§3.5 table), test_demo_graph.py (§3.8 fixtures),
                test_roundtrip.py (§5.2 backbone), test_discovery.py, test_snapshots.py, test_auth.py, test_api.py,
                test_catalogue.py (§8.1 table), test_bulk.py (§8.2 against a fake LAN),
                test_remove_device.py (§9.1), test_snapshot_parts.py (§9.2),
-               test_transfer.py (§9.3 table), test_replace.py (§9.3 against a simulated LAN)
+               test_transfer.py (§9.3 table), test_translate.py (§9.3 Gen1 → Gen2/3),
+               test_replace.py (§9.3 against a simulated LAN)
 frontend/src/  api.ts, graph/ (GraphView.tsx nodeRenderer.ts styles.ts),
                components/ (DeviceDrawer.tsx EdgePopover.tsx Toolbar.tsx SlotEditor.tsx BulkConfig.tsx
                ReplaceWizard.tsx changes.tsx)
@@ -171,6 +172,12 @@ Dockerfile · docker-compose.yml · Makefile · README.md
 - Between devices of one family only the *host* of a URL changes (`transfer.swap_host()`), never through the generator.
 - Anything shown, logged or stored in `replacements` passes URLs through `redact_url()`; the `httpx` logger is at
   WARNING because it logs every URL.
+- `translate.py` is pure logic and the only place that knows Gen1 → Gen2/3. It returns a `Wanted`, so preview, writing and
+  verification are those of `replace.py`. What has no counterpart goes to `not_copied` under a `gen1:…` key: a `set:…`
+  key would drop the change of that name. `rebuild_url()` returns a reason instead of guessing.
+- A changed `invert_directions` restarts a Gen2/3 cover by itself, so it is written alone (`cover:0#turn`), last, and
+  `_sit_out_restart()` waits. `SimulatedLan.leaving` imitates it.
+- A rollback sends the callers' old URLs byte for byte from the record; only one stored without its password is rebuilt.
 - `demo_lan.py` (`SimulatedLan`) answers like real devices, from the database. It is the demo's network and the double
   in `test_replace.py`. Like `FakeLan`, extend it when hardware shows something new. The demo's snapshots must hold
   the actions too (`_describe_actions()`), as real ones do.
@@ -260,6 +267,7 @@ order of SPEC §9.10: #57–#58 step 4.1, #59–#63 4.2, #64–#65 4.3, #66–#6
 - [x] **Let the dev host sign in to the new Docker host `192.168.33.9`** — done. The container runs on
       `192.168.33.9:8099` since 2026-12-27, and the old one is deleted.
 - [x] **For step 4.2:** unplug `.31` — done 2026-12-28; both address choices pass (`docs/PHASE4-HARDWARE.md`).
+- [ ] **Optional, for step 4.3:** with an action on a button of `.143`, press the button once; the app cannot simulate it.
 - [x] **Fix #46** (user report, 2026-12-23) — reproduced and verified in the browser on `.41`.
 - [x] **Decide on #39** — done 2026-12-18: option 2, an untouched row is re-sent byte for byte.
       SPEC §5.1 amended.

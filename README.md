@@ -106,8 +106,9 @@ back is found again by a full scan.
 
 ## Replacing a device
 
-*Replace device* moves the configuration of a device to the one that takes its place: Gen1 to Gen1, or Gen2/3 to
-Gen2/3 (Gen1 to Gen2/3 comes next). The old device may be dead, because its last saved configuration is used.
+*Replace device* moves the configuration of a device to the one that takes its place: Gen1 to Gen1, Gen2/3 to
+Gen2/3, or Gen1 to Gen2/3. In the last case settings, actions, URLs and weekly schedules are translated, and the preview
+lists everything that has no counterpart. The old device may be dead, because its last saved configuration is used.
 Put the new one on the Wi-Fi with Shelly's own app first, then run a full scan.
 
 1. **Devices** — the old one and the new one. A different saved configuration can be chosen by date.
@@ -232,7 +233,7 @@ GET  /api/graph?replaced=1            → the graph with replaced devices
 backend/app/   main.py, config.py, db.py, models.py,
                discovery/ (mdns.py, range_scan.py), adapters/ (base.py, gen1.py, gen2.py),
                resolver.py, graph.py, api.py, demo_fixtures.py, demo_lan.py,
-               slots.py, catalogue.py, bulk.py, transfer.py, replace.py
+               slots.py, catalogue.py, bulk.py, transfer.py, translate.py, replace.py
 frontend/src/  api.ts, graph/ (GraphView.tsx, nodeRenderer.ts, styles.ts),
                components/ (DeviceDrawer.tsx, EdgePopover.tsx, Toolbar.tsx, SlotEditor.tsx,
                BulkConfig.tsx, ReplaceWizard.tsx, changes.tsx)
