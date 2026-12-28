@@ -132,9 +132,9 @@ def test_a_field_the_table_does_not_know_is_reported(gen, config, name):
     (2, lambda on: {"config": {"wifi": {"ap": {"enable": on, "is_open": True}}}}),
 ])
 def test_an_open_access_point_the_old_device_did_not_have_is_reported(gen, config):
-    assert "access point" in transfer.access_point_todo(gen, config(False), config(True))[0]
+    assert "access point" in transfer.access_point_todo(gen, config(False), gen, config(True))[0]
     for old, new in ((True, True), (True, False), (False, False)):
-        assert transfer.access_point_todo(gen, config(old), config(new)) == []
+        assert transfer.access_point_todo(gen, config(old), gen, config(new)) == []
 
 
 def test_what_is_never_copied_is_neither_copied_nor_reported():

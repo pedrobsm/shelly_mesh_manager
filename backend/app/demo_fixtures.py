@@ -98,6 +98,7 @@ def _gen2_config(name: str | None, mac: str, profile: str, switches: list[str]) 
             "location": {"tz": "Europe/Lisbon", "lat": 38.72, "lon": -9.14},
         },
         "mqtt": {"enable": False, "server": None, "user": None},
+        "cloud": {"enable": True, "server": "shelly-api-eu.shelly.cloud:6022/jrpc"},
         "wifi": {"sta": {"ssid": "demo", "enable": True, "ipv4mode": "dhcp", "ip": None,
                          "netmask": None, "gw": None, "nameserver": None}},
         **{
@@ -293,9 +294,16 @@ def fixtures() -> list[DeviceInventory]:
                                             "urls": ["http://192.168.1.11/relay/0?turn=on"]}]}},
     )
 
+    # Something for a Gen1 → Gen2/3 replacement to translate, and one thing it cannot (§9.8).
+    entrance.config["settings"]["led_status_disable"] = True
+    entrance.config["settings"]["relays"][1].update(schedule=True, schedule_rules=["0000bss-0123456-on"])
+
     # Fresh out of the box (§9.8): no name, no action. Something to replace with.
     events = [("switch.on", "relay", "out_on"), ("switch.off", "relay", "out_off"),
-              ("input.toggle_on", "input", "btn_on"), ("input.toggle_off", "input", "btn_off")]
+              ("input.toggle_on", "input", "btn_on"), ("input.toggle_off", "input", "btn_off"),
+              ("input.button_push", "input", "shortpush"), ("input.button_longpush", "input", "longpush"),
+              ("input.button_doublepush", "input", "double_shortpush"),
+              ("input.button_triplepush", "input", "triple_shortpush")]
     spare = DeviceInventory(
         id="shellyplus2pm-new",
         ip="192.168.1.15",

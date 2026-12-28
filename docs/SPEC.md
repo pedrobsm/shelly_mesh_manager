@@ -516,6 +516,14 @@ Amends §6 where stated. The app cannot join a new device to the Wi-Fi: the user
 
 One Gen2/3 input is either a switch or a button. When a Gen1 input has active actions of both kinds, `btn_type` decides and the others are listed. Every event is checked against `Webhook.ListSupported` of the new device. `btn_type` maps `momentary` → `momentary`, `toggle` → `follow`, `edge` → `flip`, `detached` → `detached`; anything else is listed. Gen1 weekly rules become `Schedule.Create` jobs.
 
+Settled while building 4.3 (`translate.py`):
+- A `detached` input gets the type its actions need: the kind with more active actions, `button` on a tie. Without any action the type is left alone.
+- *Power-on state: like its switch* (`match_input`) is accepted by Gen2/3 only with `in_mode: follow`. With another input mode the output is set to `off` and the row is listed.
+- A power limit is copied only when it is not above the new device's own.
+- Gen1 rules count the days from Monday (0), cron from Sunday; the jobs use day names. `asr`/`bsr`/`ass`/`bss` become `@sunrise`/`@sunset` with an offset.
+- A device holds 20 webhooks and 20 schedules, and a webhook URL 300 characters. What does not fit is listed, disabled actions first.
+- Changing `invert_directions` makes a Gen2/3 cover restart by itself. It is written last among the cover settings, and the app waits for the device to come back.
+
 **5. The address** — one of two, chosen by the user:
 
 - **Take over the old address** (preselected when the old device is offline and had a static address). The new device gets the old address, mask, gateway and DNS server. Refused unless: nothing answers at that address, checked again right before the write; it is in the same subnet as the new device's current address; and the gateway is in that subnet. It is the **last** write to the new device. Success means that the new device's MAC answers at the old address within 60 s. If it does not, the app looks for it with a full scan, reports where it is, and explains how to reach it. The preview reminds the user of a DHCP reservation in the router, which the app cannot see.
@@ -523,7 +531,8 @@ One Gen2/3 input is either a switch or a button. When a Gen1 input has active ac
 
 **6. How URLs are rewritten** (amends §6 step 4, which asked for the generator in every case):
 - Between devices of the same family **only the host changes**; path and query keep their exact bytes, as in #39. This also carries over URLs the resolver cannot parse.
-- From Gen1 to Gen2/3 the URL is rebuilt by the generator (§5.2). One that cannot be parsed, or has no equivalent, is listed for the user to rebuild.
+- From Gen1 to Gen2/3 the URL is rebuilt by the generator (§5.2). One that cannot be parsed, or has no equivalent, is listed for the user to rebuild. So is one with a user and password in it, another port, or a parameter Gen2/3 does not have (`offset`, `red`). The one exception is `/relay/N?turn=toggle&timer=S`: no RPC does it, but Gen2/3 still answers the old path, so only its host changes. An action by which the device calls itself (its old address, or `localhost`) is rebuilt with the real address in both address choices.
+- When a Gen2/3 device takes over the address of a Gen1, nothing is written to the callers: Gen2/3 still answers `/relay`, `/roller` and `/light`. The preview names every action whose URL it does not answer.
 - An offline device cannot be rewritten: it is listed, and 4.4 offers the same change once it is back.
 - Schedules, scripts and stored values on other devices that contain the old address are **listed, never edited**. So is the reminder that Home Assistant and other systems keep their own references, which the app cannot see.
 
@@ -630,8 +639,8 @@ The documentation leaves these open. Each is answered on a test device first, an
 - [x] An address that something answers at is never taken over.
 
 **4.3 Replace, Gen1 → Gen2/3**
-- [ ] Every row of the event table is covered by a test, and whatever is not translated is listed.
-- [ ] On real hardware: `.41` (Gen1 2.5) is replaced by `.143`, then rolled back.
+- [x] Every row of the event table is covered by a test, and whatever is not translated is listed.
+- [x] On real hardware: `.41` (Gen1 2.5) is replaced by `.143`, then rolled back.
 
 **4.4 Repair**
 - [ ] A device that changed its address gets the right proposal for every action that calls it; nothing is written before the user confirms.

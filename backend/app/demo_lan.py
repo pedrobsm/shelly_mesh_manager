@@ -60,6 +60,8 @@ class FakeShelly:
     scripts: list[dict[str, Any]] = field(default_factory=list)
     kvs: dict[str, Any] = field(default_factory=dict)
     mqtt_pass: str | None = None
+    # About to restart by itself; refuses everything until it was asked for its identity again.
+    leaving: bool = False
 
     @property
     def mac(self) -> str:
@@ -94,6 +96,7 @@ class SimulatedLan(httpx.AsyncBaseTransport):
         body = (await request.aread()).decode()
         path = request.url.path
         if path == "/shelly":
+            device.leaving = False
             return httpx.Response(200, json=device.info, request=request)
         if device.gen >= 2:
             return self._rpc(device, json.loads(body), request)
@@ -199,6 +202,8 @@ class SimulatedLan(httpx.AsyncBaseTransport):
     def _rpc(self, device: FakeShelly, body: dict[str, Any], request: httpx.Request) -> httpx.Response:
         method, params = body["method"], body.get("params") or {}
         try:
+            if device.leaving:
+                raise RpcFailure(-109, "shutting down in 1843 ms")
             answer = {"result": self.rpc(device, method, params)}
         except RpcFailure as exc:
             code, message = exc.args
@@ -254,8 +259,8 @@ class SimulatedLan(httpx.AsyncBaseTransport):
         if component == "switch":
             kind = (after.get(f"input:{params['id']}") or {}).get("type", "switch")
             mode, first = after[name].get("in_mode"), after[name].get("initial_state")
-            if (mode == "momentary" and (kind != "button" or first == "match_input")) or (
-                mode in ("follow", "flip") and kind == "button"
+            if (mode == "momentary" and kind != "button") or (mode in ("follow", "flip") and kind == "button") or (
+                first == "match_input" and mode != "follow"
             ):
                 raise RpcFailure(-103, "Invalid argument 'type/in_mode/initial_state': invalid combination!")
         if component == "mqtt":
@@ -263,8 +268,12 @@ class SimulatedLan(httpx.AsyncBaseTransport):
             if kept and not after["mqtt"].get("user"):
                 raise RpcFailure(-103, "Invalid argument 'user': should not be empty!")
             device.mqtt_pass = kept
+        turned = name.startswith("cover:") and (
+            after[name].get("invert_directions") != device.config[name].get("invert_directions")
+        )
         device.config.clear()
         device.config.update(after)
+        device.leaving = turned
         if component == "wifi" and "sta" in params["config"]:
             sta = after["wifi"]["sta"]
             self.move(device, sta["ip"] if sta.get("ipv4mode") == "static" else device.info.get("dhcp_ip", device.ip))
