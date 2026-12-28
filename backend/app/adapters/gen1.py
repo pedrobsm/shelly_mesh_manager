@@ -226,3 +226,45 @@ async def write_settings(
     form = {prefix + path.rsplit(".", 1)[-1]: _form_value(value) for path, value in fields.items()}
     response = await client.post(url, data=form, auth=auth)
     response.raise_for_status()
+
+
+# Where one native field is written, and under which name, when the two differ from
+# how `/settings` reports it (checked on a 2.5; lights, inputs and meters by the docs).
+_CHANNEL_PAGES = {"relays": "relay", "rollers": "roller", "lights": "light", "inputs": "input",
+                  "emeters": "emeter", "favorites": "favorites"}
+_RENAMED = {"coiot.enabled": "coiot_enable"}
+# These answer 200 to `true` and store nothing; they take 1 and 0.
+_ONE_ZERO = ("tz_dst", "tz_dst_auto")
+
+
+def field_target(path: str, model: str = "", mode: str | None = None) -> tuple[str, str]:
+    """(page, parameter) that writes the setting `/settings` reports at `path`."""
+    parts = path.split(".")
+    if len(parts) > 2 and parts[1].isdigit():
+        page, name = _CHANNEL_PAGES[parts[0]], "_".join(parts[2:])
+        if parts[0] == "lights" and model.upper().startswith("SHRGBW2"):
+            page = "color" if mode == "color" else "white"
+        if parts[0] == "rollers" and name == "button_type":
+            name = "btn_type"
+        return f"/settings/{page}/{parts[1]}", name
+    if parts[0] == "cloud":
+        return "/settings/cloud", parts[-1]
+    return "/settings", _RENAMED.get(path, "_".join(parts))
+
+
+def field_value(path: str, value: Any) -> str:
+    if path in _ONE_ZERO:
+        return "1" if value else "0"
+    if path == "coiot.peer" and not value:
+        return "mcast"  # an empty peer is ignored
+    if isinstance(value, list):
+        return ",".join(str(item) for item in value)
+    return _form_value(value)
+
+
+async def write_page(
+    client: httpx.AsyncClient, ip: str, page: str, form: dict[str, str], auth: httpx.Auth | None = None
+) -> None:
+    """Post one settings page; a form, because httpx logs every URL."""
+    response = await client.post(f"http://{ip}{page}", data=form, auth=auth)
+    response.raise_for_status()

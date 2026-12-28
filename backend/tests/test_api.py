@@ -58,13 +58,13 @@ def test_health(client):
 
 def test_graph_is_seeded_on_startup(client):
     graph = client.get("/api/graph").json()
-    assert len(graph["nodes"]) == 9
+    assert len(graph["nodes"]) == 10
     assert len(graph["edges"]) == 10
 
 
 def test_devices_include_channels_slots_and_urls(client):
     devices = client.get("/api/devices").json()
-    assert len(devices) == 7
+    assert len(devices) == 8
     livingroom = next(d for d in devices if d["id"] == "shelly25-livingroom")
     assert [c["kind"] for c in livingroom["channels"]] == ["relay", "relay"]
     slot = next(s for s in livingroom["slots"] if s["native_key"] == "btn_on_url")
@@ -100,7 +100,7 @@ def test_scan_runs_and_reports_status(client):
             break
         time.sleep(0.05)
     assert state["status"] == "done"
-    assert state["found"] == 6
+    assert state["found"] == 7
     assert state["method"] == "demo"
     assert client.get("/api/scan/unknown").status_code == 404
 
@@ -372,10 +372,17 @@ def scanning_client(tmp_path, monkeypatch):
         probed.append(list(ips))
         return [], []
 
+    async def no_sweep(addresses, *args, **kwargs):
+        return []
+
     monkeypatch.setattr(app.discovery.mdns, "browse", no_mdns)
+    monkeypatch.setattr(app.discovery.range_scan, "sweep", no_sweep)
     monkeypatch.setattr(app.discovery, "scan_targets", record)
     with TestClient(app.main.app) as test_client:
         test_client.probed = probed  # type: ignore[attr-defined]
+        # What a test puts into the database is for its own scan, not the boot scan.
+        while test_client.app.state.scans.running:
+            time.sleep(0.01)
         yield test_client
 
 

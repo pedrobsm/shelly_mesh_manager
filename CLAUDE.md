@@ -15,20 +15,24 @@ so no Phase 1 or 2 check is left open.
 on 2026-12-24, all eight Definition-of-Done items pass (#48–#55), hardware results in
 `docs/PHASE3-HARDWARE.md`. **Phase 4 (SPEC §9) was approved by the user on
 2026-12-27** and is built in seven steps, one pull request each. Step 4.1 (remove a device, complete
-snapshots; #57, #58, #76) is built. Next: 4.2, replacing a device of the same family.
+snapshots; #57, #58, #76) is merged. Step 4.2 (replace a device by one of the same family; #59–#63) is built and passed on hardware.
+Next: 4.3, Gen1 → Gen2/3.
 
 ### Layout
 ```
 backend/app/   main.py config.py db.py models.py resolver.py generator.py graph.py api.py
                demo_fixtures.py slots.py (Phase 2 writes) catalogue.py bulk.py (Phase 3)
+               transfer.py replace.py demo_lan.py (Phase 4 replacement)
                discovery/ (__init__.py = scan orchestration, mdns.py, range_scan.py)
                adapters/  (base.py, gen1.py, gen2.py)
 backend/tests/ test_resolver.py (§3.5 table), test_demo_graph.py (§3.8 fixtures),
                test_roundtrip.py (§5.2 backbone), test_discovery.py, test_snapshots.py, test_auth.py, test_api.py,
                test_catalogue.py (§8.1 table), test_bulk.py (§8.2 against a fake LAN),
-               test_remove_device.py (§9.1), test_snapshot_parts.py (§9.2)
+               test_remove_device.py (§9.1), test_snapshot_parts.py (§9.2),
+               test_transfer.py (§9.3 table), test_replace.py (§9.3 against a simulated LAN)
 frontend/src/  api.ts, graph/ (GraphView.tsx nodeRenderer.ts styles.ts),
-               components/ (DeviceDrawer.tsx EdgePopover.tsx Toolbar.tsx SlotEditor.tsx BulkConfig.tsx)
+               components/ (DeviceDrawer.tsx EdgePopover.tsx Toolbar.tsx SlotEditor.tsx BulkConfig.tsx
+               ReplaceWizard.tsx changes.tsx)
 Dockerfile · docker-compose.yml · Makefile · README.md
 ```
 
@@ -158,6 +162,23 @@ Dockerfile · docker-compose.yml · Makefile · README.md
   `devices` cascade; `node_layout` has none and is deleted by hand. `audit_log` stays.
 - New columns go into both `SCHEMA` and `ADDED_COLUMNS` in `db.py`: existing databases only get the second.
 - The demo's offline device (`OFFLINE_ID`) comes back on a restart, not on a scan, once it was removed.
+- `transfer.py` is pure logic and the only place that knows what a replacement copies: `ROWS` (allow-list),
+  `NEVER` (left behind on purpose), and everything else is reported as not copied. `build_steps(wanted, live)`
+  is both the preview and the check: after writing it is run again, and whatever still differs did not arrive.
+- `replace.py` runs on the `bulk.py` plan and job machinery through `Batch.runner`. The address is the last write to
+  the new device; no other device is written before the new one is verified. A password cannot be read back, so
+  only an accepted write counts. A second attempt at the same pair continues the first record and its snapshot.
+- Between devices of one family only the *host* of a URL changes (`transfer.swap_host()`), never through the generator.
+- Anything shown, logged or stored in `replacements` passes URLs through `redact_url()`; the `httpx` logger is at
+  WARNING because it logs every URL.
+- `demo_lan.py` (`SimulatedLan`) answers like real devices, from the database. It is the demo's network and the double
+  in `test_replace.py`. Like `FakeLan`, extend it when hardware shows something new. The demo's snapshots must hold
+  the actions too (`_describe_actions()`), as real ones do.
+- `devices.status = 'replaced'` devices are not scanned, not resolved to and hidden from the graph. One that answers
+  again becomes active in `upsert_device()`, and the scan says so in `notices`.
+- Only a complete inventory may clear a stored name (`upsert_device(complete=True)`).
+- Gen1: relay and roller fields are written under the page's names, not the reported ones (`gen1.field_target()`),
+  and an empty name is ignored (#79). Gen2/3: `in_mode` and `initial_state` go in one request, after the input type.
 - `FakeLan` in `test_bulk.py` imitates what the real firmware was seen to do. Extend it when hardware
   shows something new, rather than only fixing the code.
 - `DATA_DIR` (dev-only, default `/data`) is the one env var not in the §3.2 table.
@@ -236,10 +257,9 @@ order of SPEC §9.10: #57–#58 step 4.1, #59–#63 4.2, #64–#65 4.3, #66–#6
       `/settings?tzautodetect=true`). It was on before the Phase 3 tests; its lookup stopped answering, so
       the time zone and location are set by hand for now.
 - [x] **Approve or change the Phase 4 plan** (SPEC §9) — approved as drafted, 2026-12-27.
-- [ ] **Let the dev host sign in to the new Docker host `192.168.33.9`** (its key in root's `authorized_keys`).
-      The container then moves there with the next deployment, and the old one is deleted after the new one
-      is tested.
-- [ ] **For step 4.2:** unplug `.31` when asked, so that `.143` can take its place.
+- [x] **Let the dev host sign in to the new Docker host `192.168.33.9`** — done. The container runs on
+      `192.168.33.9:8099` since 2026-12-27, and the old one is deleted.
+- [x] **For step 4.2:** unplug `.31` — done 2026-12-28; both address choices pass (`docs/PHASE4-HARDWARE.md`).
 - [x] **Fix #46** (user report, 2026-12-23) — reproduced and verified in the browser on `.41`.
 - [x] **Decide on #39** — done 2026-12-18: option 2, an untouched row is re-sent byte for byte.
       SPEC §5.1 amended.

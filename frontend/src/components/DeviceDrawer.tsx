@@ -1,17 +1,27 @@
 /** Click a node -> all channels, all action slots with raw URLs, firmware (SPEC §1.4). */
 import { useEffect, useState } from 'react';
-import type { DeviceDetail, DeviceReference, GraphNode } from '../api';
+import type { Device, DeviceDetail, DeviceReference, GraphNode } from '../api';
 import { api } from '../api';
 
 type Props = {
   node: GraphNode;
+  devices: Record<string, Device>;
+  /** Start replacing this device by another (SPEC §9.3). */
+  onReplace: (deviceId: string) => void;
   onClose: () => void;
   onChanged: () => void;
   /** Open the slot editor on one of this device's action slots (SPEC §5.4). */
   onEditSlot: (slotId: string) => void;
 };
 
-export default function DeviceDrawer({ node, onClose, onChanged, onEditSlot }: Props) {
+export default function DeviceDrawer({
+  node,
+  devices,
+  onReplace,
+  onClose,
+  onChanged,
+  onEditSlot,
+}: Props) {
   const [device, setDevice] = useState<DeviceDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [username, setUsername] = useState('admin');
@@ -90,6 +100,11 @@ export default function DeviceDrawer({ node, onClose, onChanged, onEditSlot }: P
           <button className="button" onClick={rescan} disabled={rescanning}>
             {rescanning ? 'Re-scanning…' : 'Re-scan device'}
           </button>
+          {device?.status === 'active' && (
+            <button className="button" onClick={() => onReplace(node.id)}>
+              Replace…
+            </button>
+          )}
           {rescanNote && <span className="muted small">{rescanNote}</span>}
         </div>
       )}
@@ -120,16 +135,24 @@ export default function DeviceDrawer({ node, onClose, onChanged, onEditSlot }: P
             </dd>
             <dt>IP</dt>
             <dd>
-              <a href={`http://${device.ip}`} target="_blank" rel="noreferrer">
-                {device.ip}
-              </a>
+              {device.ip.includes(':') ? (
+                'none; another device has it now'
+              ) : (
+                <a href={`http://${device.ip}`} target="_blank" rel="noreferrer">
+                  {device.ip}
+                </a>
+              )}
             </dd>
             <dt>Firmware</dt>
             <dd>{device.fw_version ?? '—'}</dd>
             <dt>Profile</dt>
             <dd>{device.profile ?? '—'}</dd>
             <dt>State</dt>
-            <dd>{device.online ? 'online' : 'offline'}</dd>
+            <dd>
+              {device.status === 'replaced'
+                ? `replaced by ${devices[device.replaced_by ?? '']?.ip ?? 'a removed device'}`
+                : device.online ? 'online' : 'offline'}
+            </dd>
             <dt>Last seen</dt>
             <dd>{device.last_seen}</dd>
             <dt>Snapshots</dt>

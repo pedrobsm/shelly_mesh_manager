@@ -22,7 +22,9 @@ CREATE TABLE IF NOT EXISTS devices (
   online        INTEGER NOT NULL DEFAULT 1,
   first_seen    TEXT NOT NULL,
   last_seen     TEXT NOT NULL,
-  raw_info      TEXT
+  raw_info      TEXT,
+  status        TEXT NOT NULL DEFAULT 'active',  -- 'active' | 'replaced'
+  replaced_by   TEXT                             -- device id; either may be removed
 );
 
 CREATE TABLE IF NOT EXISTS channels (
@@ -86,7 +88,8 @@ CREATE TABLE IF NOT EXISTS scan_runs (
   ended_at   TEXT,
   method     TEXT NOT NULL,
   found      INTEGER DEFAULT 0,
-  errors     TEXT
+  errors     TEXT,
+  notices    TEXT                                -- JSON array: news that is not an error
 );
 
 CREATE TABLE IF NOT EXISTS audit_log (
@@ -101,6 +104,20 @@ CREATE TABLE IF NOT EXISTS audit_log (
 CREATE TABLE IF NOT EXISTS node_layout (
   node_id TEXT PRIMARY KEY,
   x REAL NOT NULL, y REAL NOT NULL
+);
+
+-- Phase 4 (SPEC §9.8): what a rollback needs after a restart. Never a password.
+CREATE TABLE IF NOT EXISTS replacements (
+  id          TEXT PRIMARY KEY,
+  old_id      TEXT NOT NULL,
+  new_id      TEXT NOT NULL,
+  started_at  TEXT NOT NULL,
+  state       TEXT NOT NULL,   -- 'running' | 'done' | 'partial' | 'failed' | 'rolled_back'
+  snapshot_id TEXT NOT NULL,   -- the new device's pinned snapshot
+  address     TEXT NOT NULL,   -- 'takeover' | 'keep'
+  old_ip      TEXT,
+  new_ip      TEXT NOT NULL,   -- where the new device was before
+  rewrites    TEXT NOT NULL    -- JSON: [{device_id, slot_id, old: [url], new: [url]}]
 );
 
 -- Phase 2 (SPEC §5.1 GET/PUT /api/settings): app-level settings such as the
@@ -119,7 +136,12 @@ CREATE INDEX IF NOT EXISTS idx_snapshots_device ON config_snapshots(device_id, t
 
 # Columns added after a table first shipped (SPEC §9.8). `CREATE TABLE IF NOT
 # EXISTS` leaves an existing table alone, so these are added at startup.
-ADDED_COLUMNS = (("config_snapshots", "pinned", "INTEGER NOT NULL DEFAULT 0"),)
+ADDED_COLUMNS = (
+    ("config_snapshots", "pinned", "INTEGER NOT NULL DEFAULT 0"),
+    ("devices", "status", "TEXT NOT NULL DEFAULT 'active'"),
+    ("devices", "replaced_by", "TEXT"),
+    ("scan_runs", "notices", "TEXT"),
+)
 
 
 class Database:
