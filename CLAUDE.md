@@ -15,7 +15,7 @@ so no Phase 1 or 2 check is left open.
 on 2026-12-24, all eight Definition-of-Done items pass (#48–#55), hardware results in
 `docs/PHASE3-HARDWARE.md`. **Phase 4 (SPEC §9) was approved by the user on
 2026-12-27** and is built in seven steps, one pull request each. Step 4.1 (remove a device, complete
-snapshots; #57, #58, #76) is merged. Step 4.2 (replace a device by one of the same family; #59–#63) is built.
+snapshots; #57, #58, #76) is merged. Step 4.2 (replace a device by one of the same family; #59–#63) is built and passed on hardware.
 Next: 4.3, Gen1 → Gen2/3.
 
 ### Layout
@@ -259,7 +259,7 @@ order of SPEC §9.10: #57–#58 step 4.1, #59–#63 4.2, #64–#65 4.3, #66–#6
 - [x] **Approve or change the Phase 4 plan** (SPEC §9) — approved as drafted, 2026-12-27.
 - [x] **Let the dev host sign in to the new Docker host `192.168.33.9`** — done. The container runs on
       `192.168.33.9:8099` since 2026-12-27, and the old one is deleted.
-- [ ] **For step 4.2:** unplug `.31` when asked, so that `.143` can take its place.
+- [x] **For step 4.2:** unplug `.31` — done 2026-12-28; both address choices pass (`docs/PHASE4-HARDWARE.md`).
 - [x] **Fix #46** (user report, 2026-12-23) — reproduced and verified in the browser on `.41`.
 - [x] **Decide on #39** — done 2026-12-18: option 2, an untouched row is re-sent byte for byte.
       SPEC §5.1 amended.

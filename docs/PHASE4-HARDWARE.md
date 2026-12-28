@@ -1,6 +1,6 @@
 # Phase 4 — hardware results
 
-## Step 4.2, replacing a device of the same family (2026-12-27)
+## Step 4.2, replacing a device of the same family (2026-12-27 and 2026-12-28)
 
 Test devices: `192.168.33.41` and `.11` (Gen1 2.5, fw 1.14), `.31` (Gen2 Plus 2PM, fw 1.7.6) and `.143`
 (Gen3 2PM, fw 1.4.99), through a temporary copy of the app and its database.
@@ -11,7 +11,9 @@ Test devices: `192.168.33.41` and `.11` (Gen1 2.5, fw 1.14), `.31` (Gen2 Plus 2P
 | Time to answer at the new address (§9.9.2) | Gen1 0.8 s and 1.7 s; Gen3 4.3 s to a fixed address and 8.1 s back to DHCP. The write itself is answered at the old address. No restart. |
 | Gen1 → Gen1, own address | **Pass.** `.41` → `.11`: 23 changes written and verified in 3.0 s, rolled back in 2.5 s. Both devices identical to their backups. Location left out on purpose, to keep the detection on `.11`. |
 | #63 occupied address | **Pass.** Taking over `.31` while it answered was refused at the preview, and nothing was written. |
-| #60 `.31` → `.143`, both address choices | *Waiting for `.31` to be unplugged.* |
+| #60 `.31` → `.143`, address taken over | **Pass.** `.31` unplugged. 25 changes verified in 22 s; `.143` answered at `.31`, and the unchanged URL stored on `.21` switched its relay. Rolled back in 13 s. |
+| #60 `.31` → `.143`, own address | **Pass.** 24 changes on `.143` and the two actions of `.21` that called `.31`, verified in 16 s with the restart of `.143` allowed. Only the host changed in both URLs, and the disabled one stayed disabled. The new URL switched the relay. Rolled back in 14 s. |
+| #60 state afterwards | `.143` and `.21` identical to their backups after each rollback. |
 
 ## What the devices taught us
 - **Gen1 names of fields.** A few settings are written under another name than they are reported under:
@@ -29,7 +31,11 @@ Test devices: `192.168.33.41` and `.11` (Gen1 2.5, fw 1.14), `.31` (Gen2 Plus 2P
   `switch`.
 - **Double and triple push** are called `input.button_doublepush` and `input.button_triplepush` (#78).
 
+- **A new Gen2/3 device has its own Wi-Fi network on, without a password.** It is not copied, and the first run did
+  not say so although `.31` had it switched off. The report now asks to switch it off.
+
 ## Not covered
+- The wall button of `.21` was not pressed: its stored URLs were read back and called from the dev host.
 - Gen1 lights, plugs and energy meters, and Gen2/3 covers and lights: there is none among the test devices. The names come
   from the documentation, and the read-back reports a field that does not stick.
 - A device with a password, and a real MQTT broker.

@@ -499,7 +499,7 @@ Amends §6 where stated. The app cannot join a new device to the Wi-Fi: the user
 | Actions | every slot, enabled or not | every webhook |
 | Schedules, scripts, stored values | in the relay and roller rules | `Schedule.Create`, `Script.Create` + `PutCode` + `SetConfig`, `KVS.Set` |
 
-*Never copied:* MAC, serial and hardware data, firmware, live readings, the device password, PIN code, Wi-Fi network and password, an MQTT client id or topic prefix that is the old device's own id, and roller calibration, which has to be run again on the new motor connection. The report lists the ones the user has to act on: *set a password*, *enter the MQTT password* (an optional field in the wizard, handled as in §8.1) and *calibrate the roller*.
+*Never copied:* MAC, serial and hardware data, firmware, live readings, the device password, PIN code, Wi-Fi network and password, the device's own access point, an MQTT client id or topic prefix that is the old device's own id, and roller calibration, which has to be run again on the new motor connection. The report lists the ones the user has to act on: *set a password*, *enter the MQTT password* (an optional field in the wizard, handled as in §8.1), *calibrate the roller* and *switch off the access point*, when the new device has it on and the old one had it off.
 
 **4. Which devices fit** (replaces §6 step 3):
 - *Same model:* everything above, channel by channel.
@@ -624,7 +624,7 @@ The documentation leaves these open. Each is answered on a test device first, an
 
 **4.2 Replace, same family**
 - [x] Table-driven test: each row of the transfer table, written to a device and read back, gives the value in the snapshot; a field the table does not know is reported.
-- [ ] On real hardware, with the old device unplugged: `.31` (Gen2 2PM) is replaced by `.143` (Gen3 2PM), once with the address taken over and once with URLs rewritten. The devices that called it work without a change by hand; then everything is rolled back.
+- [x] On real hardware, with the old device unplugged: `.31` (Gen2 2PM) is replaced by `.143` (Gen3 2PM), once with the address taken over and once with URLs rewritten. The devices that called it work without a change by hand; then everything is rolled back.
 - [x] A replacement that fails on the new device has not touched any other device; running it again completes it.
 - [x] A rollback works after the app was restarted.
 - [x] An address that something answers at is never taken over.

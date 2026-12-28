@@ -463,6 +463,7 @@ class ReplaceManager:
             )
             await self._plan_unit(io, unit, wanted, live)
             batch.overwrites = bool(new["name"]) or any(a["enable"] for a in actions_of(unit.gen, live.config))
+            batch.todo.extend(transfer.access_point_todo(unit.gen, snapshot, live.config))
             if json.loads(old["raw_info"] or "{}").get("auth_en") or old["auth_required"]:
                 batch.todo.append("Set a password on the new device; the old one's is not copied.")
             if request.address == "takeover":

@@ -523,3 +523,11 @@ def test_snapshots_are_described_not_shown(client, net):  # noqa: F811
     found = client.get(f"/api/devices/{HALL}/snapshots").json()
     assert found[0]["summary"] == [] and found[0]["static_ip"] == HALL_IP
     assert found[1]["summary"] == ["Relay 0 · Auto-off (auto_off_delay)"]
+
+
+def test_the_report_asks_to_switch_off_the_new_devices_access_point(client, net):  # noqa: F811
+    net.devices[HALL_IP].config["wifi"]["ap"] = {"enable": False, "is_open": False}
+    refresh(client, net, HALL_IP)
+    assert not [text for text in planned(client)["replacement"]["todo"] if "access point" in text]
+    net.devices[NEW_IP].config["wifi"]["ap"] = {"enable": True, "is_open": True}
+    assert [text for text in planned(client)["replacement"]["todo"] if "access point" in text]

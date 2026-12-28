@@ -127,6 +127,16 @@ def test_a_field_the_table_does_not_know_is_reported(gen, config, name):
     assert not wanted.fields
 
 
+@pytest.mark.parametrize("gen, config", [
+    (1, lambda on: {"settings": {"wifi_ap": {"enabled": on, "ssid": "shelly"}}}),
+    (2, lambda on: {"config": {"wifi": {"ap": {"enable": on, "is_open": True}}}}),
+])
+def test_an_open_access_point_the_old_device_did_not_have_is_reported(gen, config):
+    assert "access point" in transfer.access_point_todo(gen, config(False), config(True))[0]
+    for old, new in ((True, True), (True, False), (False, False)):
+        assert transfer.access_point_todo(gen, config(old), config(new)) == []
+
+
 def test_what_is_never_copied_is_neither_copied_nor_reported():
     gen1 = {"device": {"mac": "A4CF12F45B10"}, "login": {"username": "admin"}, "pin_code": "1234", "fw": "1",
             "wifi_sta": {"ssid": "home", "ip": "1.2.3.4"}, "rollers": [{"positioning": True, "state": "stop"}],

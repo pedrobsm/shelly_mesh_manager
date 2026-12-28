@@ -519,6 +519,14 @@ def _todo(gen: int, config: dict[str, Any], wanted: Wanted) -> list[str]:
     return todo
 
 
+def access_point_todo(gen: int, old: dict[str, Any], new: dict[str, Any]) -> list[str]:
+    """The device's own Wi-Fi network is not copied, but a new device has it on, without a password."""
+    path = "wifi_ap.enabled" if gen < 2 else "wifi.ap.enable"
+    if read_path(config_of(gen, old), path) is False and read_path(config_of(gen, new), path) is True:
+        return ["Switch off the new device's own Wi-Fi network (access point); the old device had it off."]
+    return []
+
+
 def _dormant(component: str, wanted: Wanted) -> bool:
     """A 2.5 reports its relays in roller mode and its rollers in relay mode."""
     return wanted.gen < 2 and (
