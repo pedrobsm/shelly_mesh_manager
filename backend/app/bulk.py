@@ -805,7 +805,8 @@ class BulkManager:
         if batch.status == "running":
             raise BulkError(409, "job_running", "this job is still running")
         if batch.runner is not None:
-            raise BulkError(409, "use_rollback", "a replacement is undone by its own rollback")
+            raise BulkError(409, "use_rollback", "a replacement is undone by its own rollback"
+                            if batch.info() else "this job cannot be reverted")
         wanted: dict[str, list[Desired]] = {}
         for device in batch.devices:
             items = []

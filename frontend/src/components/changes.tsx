@@ -1,5 +1,12 @@
-/** How planned and applied changes are shown, in bulk settings and in a replacement. */
-import type { ConfigChange, ConfigJob, ConfigJobDevice, ConfigValue } from '../api';
+/** How planned and applied changes are shown, in bulk settings, replacements and repairs. */
+import type {
+  ConfigChange,
+  ConfigDevicePlan,
+  ConfigJob,
+  ConfigJobDevice,
+  ConfigSkipped,
+  ConfigValue,
+} from '../api';
 import { api } from '../api';
 
 const POLL_MS = 600;
@@ -56,4 +63,112 @@ export async function followJob(jobId: string, onState: (job: ConfigJob) => void
     if (state.status === 'done') return;
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
+}
+
+const labelOf = (item: { label: string; channel_label: string | null }) =>
+  [item.channel_label, item.label].filter(Boolean).join(' · ');
+
+function Skipped({ items, title }: { items: ConfigSkipped[]; title: string }) {
+  if (!items.length) return null;
+  return (
+    <>
+      <p className="small replace-title">{title}</p>
+      <ul className="muted">
+        {items.map((item) => (
+          <li key={item.key}>
+            {labelOf(item)}: {item.reason}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+/** One device of a preview: what changes, what does not, and why. */
+export function PlannedDevice({
+  device,
+  role,
+  leftOut = 'Not copied',
+}: {
+  device: ConfigDevicePlan;
+  role?: string;
+  leftOut?: string;
+}) {
+  return (
+    <div className="bulk-device">
+      <div className="slot-head">
+        <strong>{nameOf(device)}</strong>
+        <span className="muted small">{[role, device.ip].filter(Boolean).join(' · ')}</span>
+      </div>
+      {device.error && <p className="error">{device.error}</p>}
+      {device.warnings.map((warning) => (
+        <div className="notice" key={warning}>{warning}</div>
+      ))}
+      {device.changes.length > 0 && (
+        <table>
+          <tbody>
+            {device.changes.map((change) => (
+              <tr key={change.key}>
+                <td>{labelOf(change)}</td>
+                <td>
+                  {change.secret ? 'copied, not shown' : (
+                    <>
+                      <span className="bulk-from">{show(change, change.from)}</span> →{' '}
+                      <strong>{show(change, change.to)}</strong>
+                    </>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {!device.error && !device.changes.length && <p className="muted small">Nothing to change.</p>}
+      <Skipped items={device.skipped} title={leftOut} />
+    </div>
+  );
+}
+
+/** One device of a job, with the result of each change. */
+export function AppliedDevice({
+  device,
+  running,
+  leftOut = 'Not copied',
+}: {
+  device: ConfigJobDevice;
+  running: boolean;
+  leftOut?: string;
+}) {
+  return (
+    <div className="bulk-device">
+      <div className="slot-head">
+        <strong>{nameOf(device)}</strong>
+        <span className={`tag tag-${STATE_TAGS[device.state]}`}>{STATE_LABELS[device.state]}</span>
+      </div>
+      {device.error && <p className="error">{device.error}</p>}
+      {device.changes.length > 0 && (
+        <table>
+          <tbody>
+            {device.changes.map((change) => (
+              <tr key={change.key}>
+                <td>{labelOf(change)}</td>
+                <td>{change.secret ? 'copied, not shown' : show(change, change.to)}</td>
+                <td>
+                  {RESULT_LABELS[change.result]}
+                  {change.detail && change.result !== 'sent' && change.detail !== device.error
+                    ? `: ${change.detail}`
+                    : ''}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {device.restarted && <p className="muted small">Restarted.</p>}
+      {device.restart_required && !running && (
+        <p className="notice">Restart it for all its settings to take effect.</p>
+      )}
+      <Skipped items={device.skipped} title={leftOut} />
+    </div>
+  );
 }

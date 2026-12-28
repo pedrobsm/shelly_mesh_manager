@@ -549,7 +549,8 @@ Settled while building 4.3 (`translate.py`):
 - **Broken:** a dangling URL whose address the history gives to exactly one device that now has another address, or that was replaced. Proposed: the same URL with that device's (or its replacement's) current address.
 - **Suspicious:** a URL whose address used to belong to another device than the one that has it now, when that change is newer than the URL. It works, but may switch the wrong thing. It is listed with both candidates and nothing is preselected.
 - **Unknown:** any other dangling URL, including a channel the target does not have. No proposal; the row opens the slot editor (§5.4), where the action can be rebuilt or removed.
-- The list opens from the *dangling* badge in the toolbar. Selected repairs go through one preview and one job, rewritten by the rules of 9.3 item 6.
+- **Settled while building** (`links.py`): a replaced device counts as the one that replaced it, so a caller that was offline during a replacement is offered its change later. A URL is older than a change of owner when the caller's saved configuration of that moment holds it; without one that old, the oldest one counts, because a needless question is better than a silent mistake. A suspicious URL can be confirmed as right; it is asked again only when the address changes hands once more. An action on an offline device is listed and cannot be selected.
+- The list opens from the *dangling* badge in the toolbar, or from the *suspicious* one that appears when there are any. Selected repairs go through one preview and one job, rewritten by the rules of 9.3 item 6.
 
 ### 9.5 Backup and import (4.5)
 - **Export** downloads one JSON file: a format version, devices, channels, actions, **all** snapshots, positions, address history and app settings. Device credentials are left out unless the user ticks them; the form then says that the file holds passwords in plain text. The form always says that snapshots may contain scripts with keys in them.
@@ -584,6 +585,11 @@ CREATE TABLE device_addresses (
   ip TEXT NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
   PRIMARY KEY (device_id, ip)
 );
+CREATE TABLE link_confirmations (        -- "this suspicious URL is right"
+  slot_id TEXT NOT NULL, url_hash TEXT NOT NULL,                        -- SHA-256: a URL may hold a password
+  holder_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,     -- who had the address then
+  confirmed_at TEXT NOT NULL, PRIMARY KEY (slot_id, url_hash)
+);
 CREATE TABLE replacements (              -- what a rollback needs after a restart; never a password
   id TEXT PRIMARY KEY, old_id TEXT NOT NULL, new_id TEXT NOT NULL, started_at TEXT NOT NULL,
   state TEXT NOT NULL,                   -- 'running' | 'done' | 'partial' | 'failed' | 'rolled_back'
@@ -608,6 +614,7 @@ POST   /api/replacements/{id}/rollback  → a plan
 POST   /api/restore/plan                → {device_id, snapshot_id} → a plan
 GET    /api/links/repairs               → {broken[], suspicious[], unknown[]}
 POST   /api/links/plan                  → {repairs: [{url_id, target_device_id}]} → a plan
+POST   /api/links/keep                  → {url_id}: a suspicious URL is right as it is; nothing is sent to a device
 GET    /api/backup?credentials=0|1      → the file
 POST   /api/backup/import?mode=replace|merge
 GET    /api/firmware                    → the last known state;  POST /api/firmware/check
@@ -615,7 +622,7 @@ POST   /api/firmware/plan               → {device_ids}  → a plan
 ```
 Every plan is applied by `POST /api/config/apply` and followed by `GET /api/config/jobs/{id}`, as in §8.2.
 
-**Demo mode** gains two fixtures (extends §3.8): an offline Gen1 2.5 with a full snapshot that two other devices call, and a new, unnamed Plus 2PM. Remove, replace (both address choices), repair, export and import, and a simulated firmware update all work there without any network.
+**Demo mode** gains two fixtures (extends §3.8): an offline Gen1 2.5 with a full snapshot that two other devices call, and a new, unnamed Plus 2PM. Its address history makes the porch's dangling URL one that the hall used to have, and the kitchen blinds' address one that the garage had before. Remove, replace (both address choices), repair, export and import, and a simulated firmware update all work there without any network.
 
 ### 9.9 To check on hardware before building
 The documentation leaves these open. Each is answered on a test device first, and the answer is written here.
@@ -643,8 +650,8 @@ The documentation leaves these open. Each is answered on a test device first, an
 - [x] On real hardware: `.41` (Gen1 2.5) is replaced by `.143`, then rolled back.
 
 **4.4 Repair**
-- [ ] A device that changed its address gets the right proposal for every action that calls it; nothing is written before the user confirms.
-- [ ] An address that now belongs to another device is reported as suspicious, with nothing preselected.
+- [x] A device that changed its address gets the right proposal for every action that calls it; nothing is written before the user confirms.
+- [x] An address that now belongs to another device is reported as suspicious, with nothing preselected.
 
 **4.5 Backup**
 - [ ] Export, import into an empty app, export again: both files hold the same data. Without the option, no credential is in the file. A damaged file changes nothing.

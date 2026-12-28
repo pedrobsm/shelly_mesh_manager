@@ -1,16 +1,18 @@
 /** Phase 1 shell: toolbar + graph + drawer/popover, all read-only. */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from './api';
-import type { Device, Graph, GraphEdge, GraphNode } from './api';
+import type { Device, Graph, GraphEdge, GraphNode, LinkRepairs } from './api';
 import GraphView, { type ViewOptions } from './graph/GraphView';
 import DeviceDrawer from './components/DeviceDrawer';
 import SlotEditor from './components/SlotEditor';
 import EdgePopover from './components/EdgePopover';
 import BulkConfig from './components/BulkConfig';
 import ReplaceWizard from './components/ReplaceWizard';
+import RepairLinks from './components/RepairLinks';
 import Toolbar from './components/Toolbar';
 
 const EMPTY_GRAPH: Graph = { nodes: [], edges: [] };
+const NO_REPAIRS: LinkRepairs = { broken: [], suspicious: [], unknown: [] };
 const POLL_MS = 700;
 
 /** View toggles are per-browser preferences, so they live in localStorage. */
@@ -45,6 +47,8 @@ export default function App() {
   const [selectedEdge, setSelectedEdge] = useState<GraphEdge | null>(null);
   const [editingSlot, setEditingSlot] = useState<string | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [repairs, setRepairs] = useState<LinkRepairs>(NO_REPAIRS);
+  const [repairOpen, setRepairOpen] = useState(false);
   const [replaceOpen, setReplaceOpen] = useState(false);
   // The device the wizard starts from when it is opened from its drawer.
   const [replacing, setReplacing] = useState<string | null>(null);
@@ -63,8 +67,13 @@ export default function App() {
 
   const { showReplaced } = options;
   const refresh = useCallback(async () => {
-    const [nextGraph, deviceList] = await Promise.all([api.graph(showReplaced), api.devices()]);
+    const [nextGraph, deviceList, nextRepairs] = await Promise.all([
+      api.graph(showReplaced),
+      api.devices(),
+      api.linkRepairs(),
+    ]);
     setGraph(nextGraph);
+    setRepairs(nextRepairs);
     setDevices(Object.fromEntries(deviceList.map((device) => [device.id, device])));
   }, [showReplaced]);
 
@@ -117,9 +126,10 @@ export default function App() {
     const live = graph.edges.filter((edge) => !nodeIndex[edge.source]?.replaced);
     return {
       dangling: live.filter((edge) => edge.status === 'dangling').length,
+      suspicious: repairs.suspicious.length,
       unparsed: live.filter((edge) => edge.status === 'unparsed').length,
     };
-  }, [graph, nodeIndex]);
+  }, [graph, nodeIndex, repairs]);
 
   // A replaced device takes part in nothing any more.
   const active = useMemo(
@@ -143,6 +153,7 @@ export default function App() {
           setReplacing(null);
           setReplaceOpen(true);
         }}
+        onRepair={() => setRepairOpen(true)}
         onRelayout={() => setRelayoutToken((token) => token + 1)}
         scanning={scanning}
         status={status}
@@ -206,6 +217,18 @@ export default function App() {
           demo={demo}
           onClose={() => setBulkOpen(false)}
           onApplied={() => void refresh()}
+        />
+        <RepairLinks
+          open={repairOpen}
+          repairs={repairs}
+          demo={demo}
+          onClose={() => setRepairOpen(false)}
+          onChanged={refresh}
+          onEditSlot={(slotId) => {
+            setRepairOpen(false);
+            setSelectedNode(null);
+            setEditingSlot(slotId);
+          }}
         />
         <ReplaceWizard
           open={replaceOpen}

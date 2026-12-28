@@ -23,6 +23,15 @@ Test devices: `192.168.33.41` and `.11` (Gen1 2.5, fw 1.14), `.31` (Gen2 Plus 2P
 | #65 rollback | **Pass.** 11 s. `.143` identical to its backup. |
 | Preview of the 13 other Gen1 devices on the LAN | Read only, nothing written. Every action was either translated or listed with a reason. |
 
+## Step 4.4, repairing links (2026-12-28)
+
+| Item | Result |
+|---|---|
+| Repair on both generations | **Pass.** One action on `.41` and one, disabled, on `.143` called an address nobody has. The app offered the right URL for both and wrote them in 0.5 s; only the host changed and the disabled one stayed disabled. Both devices identical to their backups afterwards. |
+| The LAN as it is | No broken, suspicious or unknown link among its 30. |
+
+The address history was entered by hand in a copy of the database, instead of moving a device to another address.
+
 ## What the devices taught us
 - **A Gen2/3 cover restarts by itself** about 2 s after `invert_directions` changes, refuses writes until then (error
   −109) and is back after 8–9 s. This would also have broken a cover copied in step 4.2; both wait for it now.

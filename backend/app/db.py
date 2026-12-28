@@ -120,6 +120,24 @@ CREATE TABLE IF NOT EXISTS replacements (
   rewrites    TEXT NOT NULL    -- JSON: [{device_id, slot_id, old: [url], new: [url]}]
 );
 
+-- Which device lived where (SPEC §9.4), filled by every scan.
+CREATE TABLE IF NOT EXISTS device_addresses (
+  device_id  TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  ip         TEXT NOT NULL,
+  first_seen TEXT NOT NULL,
+  last_seen  TEXT NOT NULL,
+  PRIMARY KEY (device_id, ip)
+);
+
+-- "This URL is right": an action that calls an address which changed hands.
+CREATE TABLE IF NOT EXISTS link_confirmations (
+  slot_id      TEXT NOT NULL,
+  url_hash     TEXT NOT NULL,   -- never the URL: it may hold a password
+  holder_id    TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  confirmed_at TEXT NOT NULL,
+  PRIMARY KEY (slot_id, url_hash)
+);
+
 -- Phase 2 (SPEC §5.1 GET/PUT /api/settings): app-level settings such as the
 -- Home Assistant base URL the webhook builder writes into generated URLs.
 CREATE TABLE IF NOT EXISTS app_settings (

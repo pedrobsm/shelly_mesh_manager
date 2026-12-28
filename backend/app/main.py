@@ -19,8 +19,9 @@ from .bulk import BulkManager
 from .config import settings
 from .db import init_db
 from .demo_fixtures import seed_demo
-from .discovery import ScanManager, close_unfinished_scans, migrate_device_ids
+from .discovery import ScanManager, close_unfinished_scans, migrate_device_ids, seed_addresses
 from .graph import rebuild_edges
+from .links import LinkManager
 from .replace import ReplaceManager
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -60,6 +61,7 @@ async def lifespan(app: FastAPI):
     app.state.scans = ScanManager(db, settings)
     app.state.bulk = BulkManager(db, settings, app.state.scans)
     app.state.replace = ReplaceManager(app.state.bulk)
+    app.state.links = LinkManager(app.state.replace)
 
     # Housekeeping before anything reads or writes the inventory: records stored
     # under a stale id are re-keyed (#27, #28) and scans a restart cut short are
@@ -67,6 +69,7 @@ async def lifespan(app: FastAPI):
     # re-keying them would only fight with the seeding that follows.
     if not settings.demo_mode:
         await migrate_device_ids(db)
+    await seed_addresses(db)
     await close_unfinished_scans(db)
     await app.state.replace.close_interrupted()
 

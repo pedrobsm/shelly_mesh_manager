@@ -165,6 +165,11 @@ _KNOWN_KEYS["white"] = _KNOWN_KEYS["color"] = _KNOWN_KEYS["light"]
 LEGACY = ("relay", "roller", "light")
 
 
+def components_of(channels: Iterable[tuple[str, int]]) -> set[str]:
+    """`switch:0` and the like, from the (kind, index) of the channels the app knows."""
+    return {f"{_COMPONENTS[kind]}:{idx}" for kind, idx in channels if kind in _COMPONENTS}
+
+
 def _parts(url: str) -> tuple[str, dict[str, str]]:
     split = urlsplit(url.strip())
     return split.path, {key.lower(): value for key, value in parse_qsl(split.query, keep_blank_values=True)}

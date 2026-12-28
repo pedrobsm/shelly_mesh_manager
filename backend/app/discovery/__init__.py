@@ -171,6 +171,11 @@ async def reassign_device_id(db: Database, stale_id: str, keeper_id: str) -> boo
     else:
         await db.execute("DELETE FROM node_layout WHERE node_id = ?", (stale_id,))
 
+    await db.execute(
+        "UPDATE OR IGNORE device_addresses SET device_id = ? WHERE device_id = ?", (keeper_id, stale_id)
+    )
+    await db.execute("UPDATE link_confirmations SET holder_id = ? WHERE holder_id = ?", (keeper_id, stale_id))
+
     # Cascades the stale record's channels, slots and URLs; the scan rebuilds them.
     await db.execute("DELETE FROM devices WHERE id = ?", (stale_id,))
     log.info("merged device record %s into %s", stale_id, keeper_id)
@@ -354,6 +359,27 @@ async def upsert_device(
             int(complete),
         ),
     )
+    await db.execute(
+        """INSERT INTO device_addresses (device_id, ip, first_seen, last_seen) VALUES (?, ?, ?, ?)
+           ON CONFLICT(device_id, ip) DO UPDATE SET last_seen = excluded.last_seen""",
+        (device_id, ip, timestamp, timestamp),
+    )
+
+
+async def seed_addresses(db: Database) -> None:
+    """Start the address history from what is known already (runs at startup, SPEC §9.4)."""
+    async with db.transaction() as conn:
+        await conn.execute(
+            """INSERT OR IGNORE INTO device_addresses (device_id, ip, first_seen, last_seen)
+               SELECT id, ip, last_seen, last_seen FROM devices WHERE ip NOT LIKE '%:%'"""
+        )
+        for column in ("old", "new"):  # where a replaced device was, and where the new one came from
+            await conn.execute(
+                f"""INSERT OR IGNORE INTO device_addresses (device_id, ip, first_seen, last_seen)
+                    SELECT r.{column}_id, r.{column}_ip, r.started_at, r.started_at
+                    FROM replacements r JOIN devices d ON d.id = r.{column}_id
+                    WHERE r.{column}_ip IS NOT NULL AND r.state IN ('done', 'partial')"""
+            )
 
 
 async def store_inventory(db: Database, inv: DeviceInventory) -> None:

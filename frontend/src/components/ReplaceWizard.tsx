@@ -4,7 +4,6 @@ import type {
   AddressChoice,
   ConfigJob,
   ConfigPlan,
-  ConfigSkipped,
   Device,
   ReplacementRecord,
   ReplacementState,
@@ -12,7 +11,7 @@ import type {
   SnapshotInfo,
 } from '../api';
 import { api } from '../api';
-import { RESULT_LABELS, STATE_LABELS, STATE_TAGS, followJob, nameOf, show } from './changes';
+import { AppliedDevice, PlannedDevice, followJob, nameOf } from './changes';
 
 type Props = {
   open: boolean;
@@ -51,22 +50,6 @@ const isNew = (device: Device) => !device.name && !device.slots.some((slot) => s
 function unfit(device: Device, old: Device): string | null {
   if (!device.online) return 'offline';
   return family(device.gen) < family(old.gen) ? 'an older generation' : null;
-}
-
-function Skipped({ items }: { items: ConfigSkipped[] }) {
-  if (!items.length) return null;
-  return (
-    <>
-      <p className="small replace-title">Not copied</p>
-      <ul className="muted">
-        {items.map((item) => (
-          <li key={item.key}>
-            {[item.channel_label, item.label].filter(Boolean).join(' · ')}: {item.reason}
-          </li>
-        ))}
-      </ul>
-    </>
-  );
 }
 
 function Todo({ items }: { items: string[] }) {
@@ -443,41 +426,11 @@ export default function ReplaceWizard({ open, startWith, devices, demo, onClose,
               Nothing has been written yet.
             </p>
             {plan.devices.map((device) => (
-              <div className="bulk-device" key={device.device_id}>
-                <div className="slot-head">
-                  <strong>{nameOf(device)}</strong>
-                  <span className="muted small">
-                    {device.device_id === info?.new_id ? 'the new device' : 'calls the old device'} · {device.ip}
-                  </span>
-                </div>
-                {device.error && <p className="error">{device.error}</p>}
-                {device.warnings.map((warning) => (
-                  <div className="notice" key={warning}>{warning}</div>
-                ))}
-                {device.changes.length > 0 && (
-                  <table>
-                    <tbody>
-                      {device.changes.map((change) => (
-                        <tr key={change.key}>
-                          <td>{[change.channel_label, change.label].filter(Boolean).join(' · ')}</td>
-                          <td>
-                            {change.secret ? 'copied, not shown' : (
-                              <>
-                                <span className="bulk-from">{show(change, change.from)}</span> →{' '}
-                                <strong>{show(change, change.to)}</strong>
-                              </>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-                {!device.error && !device.changes.length && (
-                  <p className="muted small">Nothing to change.</p>
-                )}
-                <Skipped items={device.skipped} />
-              </div>
+              <PlannedDevice
+                key={device.device_id}
+                device={device}
+                role={device.device_id === info?.new_id ? 'the new device' : 'calls the old device'}
+              />
             ))}
             <Todo items={info?.todo ?? []} />
           </>
@@ -488,36 +441,7 @@ export default function ReplaceWizard({ open, startWith, devices, demo, onClose,
             {!job && <p className="muted">Starting…</p>}
             {result && <p className="replace-outcome">{outcome()}</p>}
             {job?.devices.map((device) => (
-              <div className="bulk-device" key={device.device_id}>
-                <div className="slot-head">
-                  <strong>{nameOf(device)}</strong>
-                  <span className={`tag tag-${STATE_TAGS[device.state]}`}>{STATE_LABELS[device.state]}</span>
-                </div>
-                {device.error && <p className="error">{device.error}</p>}
-                {device.changes.length > 0 && (
-                  <table>
-                    <tbody>
-                      {device.changes.map((change) => (
-                        <tr key={change.key}>
-                          <td>{[change.channel_label, change.label].filter(Boolean).join(' · ')}</td>
-                          <td>{change.secret ? 'copied, not shown' : show(change, change.to)}</td>
-                          <td>
-                            {RESULT_LABELS[change.result]}
-                            {change.detail && change.result !== 'sent' && change.detail !== device.error
-                              ? `: ${change.detail}`
-                              : ''}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-                {device.restarted && <p className="muted small">Restarted.</p>}
-                {device.restart_required && !running && (
-                  <p className="notice">Restart it for all its settings to take effect.</p>
-                )}
-                <Skipped items={device.skipped} />
-              </div>
+              <AppliedDevice key={device.device_id} device={device} running={running} />
             ))}
             {result && result.kind === 'replace' && result.state !== 'failed' && <Todo items={result.todo} />}
           </>
